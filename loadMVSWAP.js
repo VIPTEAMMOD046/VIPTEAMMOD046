@@ -1096,42 +1096,71 @@ javascript:(async()=>{
   });
 
   /* ═══════════════════════════════════════════════════════
-     11. DRAG
-     ═══════════════════════════════════════════════════════ */
-  (function makeDraggable() {
-    let isDragging = false, startX, startY, startLeft, startTop;
+   11. DRAG (Mouse + Touch Support)
+   ═══════════════════════════════════════════════════════ */
+(function makeDraggable() {
+  let isDragging = false, startX, startY, startLeft, startTop;
 
-    const beginDrag = (e) => {
-      if (e.target.closest('button, input, select, .swp-list, .swp-row, .swp-api-list, .swp-field input, .swp-field select')) return;
-      isDragging = true;
-      startX = e.clientX; startY = e.clientY;
-      const rect = panel.getBoundingClientRect();
-      startLeft = rect.left; startTop = rect.top;
-      panel.style.right = 'auto'; panel.style.bottom = 'auto';
-      panel.style.left = startLeft + 'px'; panel.style.top = startTop + 'px';
-      panel.style.transition = 'none';
-      document.body.style.cursor = 'grabbing';
-      e.preventDefault();
-    };
+  const isInteractive = (target) =>
+    target.closest('button, input, select, .swp-list, .swp-row, .swp-api-list, .swp-field input, .swp-field select');
 
-    panel.addEventListener('mousedown', (e) => {
-      if (e.button !== 0) return;
-      beginDrag(e);
-    });
+  const beginDrag = (clientX, clientY) => {
+    isDragging = true;
+    startX = clientX; startY = clientY;
+    const rect = panel.getBoundingClientRect();
+    startLeft = rect.left; startTop = rect.top;
+    panel.style.right = 'auto'; panel.style.bottom = 'auto';
+    panel.style.left = startLeft + 'px'; panel.style.top = startTop + 'px';
+    panel.style.transition = 'none';
+    document.body.style.cursor = 'grabbing';
+    document.body.style.userSelect = 'none';
+  };
 
-    document.addEventListener('mousemove', (e) => {
-      if (!isDragging) return;
-      panel.style.left = (startLeft + e.clientX - startX) + 'px';
-      panel.style.top  = (startTop  + e.clientY - startY) + 'px';
-    });
+  const moveDrag = (clientX, clientY) => {
+    if (!isDragging) return;
+    panel.style.left = (startLeft + clientX - startX) + 'px';
+    panel.style.top  = (startTop  + clientY - startY) + 'px';
+  };
 
-    document.addEventListener('mouseup', () => {
-      if (!isDragging) return;
-      isDragging = false;
-      panel.style.transition = '';
-      document.body.style.cursor = '';
-    });
-  })();
+  const endDrag = () => {
+    if (!isDragging) return;
+    isDragging = false;
+    panel.style.transition = '';
+    document.body.style.cursor = '';
+    document.body.style.userSelect = '';
+  };
+
+  /* ── Mouse events (PC) ── */
+  panel.addEventListener('mousedown', (e) => {
+    if (e.button !== 0) return;
+    if (isInteractive(e.target)) return;
+    beginDrag(e.clientX, e.clientY);
+    e.preventDefault();
+  });
+
+  document.addEventListener('mousemove', (e) => {
+    moveDrag(e.clientX, e.clientY);
+  });
+
+  document.addEventListener('mouseup', endDrag);
+
+  /* ── Touch events (Mobile) ── */
+  panel.addEventListener('touchstart', (e) => {
+    if (isInteractive(e.target)) return;
+    const t = e.touches[0];
+    beginDrag(t.clientX, t.clientY);
+  }, { passive: true });
+
+  document.addEventListener('touchmove', (e) => {
+    if (!isDragging) return;
+    const t = e.touches[0];
+    moveDrag(t.clientX, t.clientY);
+    e.preventDefault(); // prevent page scroll while dragging
+  }, { passive: false });
+
+  document.addEventListener('touchend', endDrag);
+  document.addEventListener('touchcancel', endDrag);
+})();
 
   /* ═══════════════════════════════════════════════════════
      12. MAIN TABS
