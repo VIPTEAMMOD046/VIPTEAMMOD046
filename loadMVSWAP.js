@@ -108,6 +108,7 @@ javascript:(async()=>{
 
   const DETAIL_CACHE = {};
   window.__DETAIL_CACHE = DETAIL_CACHE;
+  const EDITED_PDF_ROWS = new Map();
 
   const TRANSIT_MINERALS = [
     { name: 'M-Sand' },
@@ -306,31 +307,205 @@ javascript:(async()=>{
   }
 
   /* ═══════════════════════════════════════════════════════
-     5. TRANSIT PDF METHOD WRAPPER
+     5. PDF DATA REFRESH
      ═══════════════════════════════════════════════════════ */
-  const pdfSvc = comp?.dispatchPdfService;
-  if (pdfSvc && hasMethod(pdfSvc, 'generateTransitPDF') && !pdfSvc.__origTransitPDF) {
-    pdfSvc.__origTransitPDF = pdfSvc.generateTransitPDF.bind(pdfSvc);
-    pdfSvc.generateTransitPDF = function (...args) {
-      const rowArg = args.find(a => a && typeof a === 'object' && (
-        'vehicle_number' in a || 'pass_code' in a || 'transit_id' in a || 'id' in a
-      ));
-      if (rowArg) {
-        const okRow =
-          !SWAPS.targetId ||
-          rowArg.id === SWAPS.targetId ||
-          rowArg.pass_code === SWAPS.targetPassCode ||
-          rowArg.transit_no === SWAPS.targetPassCode;
-        if (okRow) {
-          const ck = rowArg.dispatch_id || rowArg.pass_code || rowArg.transit_no || rowArg.id;
-          if (ck && !DETAIL_CACHE[ck]) DETAIL_CACHE[ck] = JSON.parse(JSON.stringify(rowArg));
-          if (rowArg.id != null && !DETAIL_CACHE[rowArg.id]) DETAIL_CACHE[rowArg.id] = DETAIL_CACHE[ck];
-          applySwap(rowArg, 'transit-pdf-row');
-        }
+  const syncEditedPdfRow = row => {
+    if (!row || typeof row !== 'object' || SWAPS.targetId == null) return false;
+    const matchesId = row.id != null && String(row.id) === String(SWAPS.targetId);
+    const rowCodes = [row.pass_code, row.transit_no, row.dispatch_id].filter(Boolean).map(String);
+    const matchesCode = SWAPS.targetPassCode != null &&
+      rowCodes.includes(String(SWAPS.targetPassCode));
+    if (!matchesId && !matchesCode) return false;
+
+    const selectedRow = listRows.find(item =>
+      item?.id != null && String(item.id) === String(SWAPS.targetId)
+    );
+    if (!selectedRow) return false;
+
+    const cacheKey = selectedRow.dispatch_id || selectedRow.pass_code ||
+      selectedRow.transit_no || selectedRow.id;
+    const cached = DETAIL_CACHE[cacheKey] || DETAIL_CACHE[selectedRow.id];
+    const activeEdit = editState.rowRef?.id != null &&
+      String(editState.rowRef.id) === String(SWAPS.targetId)
+      ? editState.cached
+      : null;
+    const source = Object.assign(
+      {},
+      cached || {},
+      activeEdit || {},
+      selectedRow,
+      EDITED_PDF_ROWS.get(String(SWAPS.targetId)) || {}
+    );
+    const fields = [
+      ...DISP_FIELD_NAMES,
+      'sp_no', 'vehicle_number', 'vehicle', 'quantity', 'vehicles',
+      'transit_no', 'pass_code', 'driver_name', 'driver_license',
+      'driver_number', 'location', 'travel_via', 'mineral_name',
+      'mineral_name2', 'mineral_id', 'mineral_variety',
+      'consignee_name', 'consignee_address', 'travel_distance',
+      'travel_hours', 'start_datetime', 'end_datetime'
+    ];
+
+    fields.forEach(key => {
+      if (Object.prototype.hasOwnProperty.call(source, key)) {
+        row[key] = key === 'vehicles' && Array.isArray(source[key])
+          ? source[key].map(vehicle => vehicle && typeof vehicle === 'object' ? { ...vehicle } : vehicle)
+          : source[key];
       }
-      return pdfSvc.__origTransitPDF(...args);
-    };
-  }
+    });
+    return true;
+  };
+
+  const syncPdfRows = (value, seen = new WeakSet(), depth = 0) => {
+    if (!value || typeof value !== 'object' || depth > 6 || seen.has(value)) return;
+    seen.add(value);
+
+    if (Array.isArray(value)) {
+      value.forEach(item => syncPdfRows(item, seen, depth + 1));
+      return;
+    }
+
+    const looksLikePass = (
+      'vehicle_number' in value ||
+      'dispatch_id' in value ||
+      'pass_code' in value ||
+      'transit_id' in value
+    );
+    if (looksLikePass) {
+      syncEditedPdfRow(value);
+      return;
+    }
+
+    Object.keys(value).forEach(key => {
+      const child = value[key];
+      if (child && typeof child === 'object') {
+        syncPdfRows(child, seen, depth + 1);
+      }
+    });
+  };
+
+  const refreshSelectedPdfRow = rowId => {
+    const selectedRow = listRows.find(row => String(row.id) === String(rowId));
+    if (!selectedRow) return Promise.reject(new Error('Selected row is no longer in the list'));
+
+    const liveComp = getFreshComp() || comp;
+    const dataService = liveComp?.regionService?.dataService || region?.dataService || ds;
+    const post = dataService?.__origPost ||
+      (typeof dataService?.post === 'function' ? dataService.post.bind(dataService) : null);
+    if (!post) return Promise.reject(new Error('Original detail API is unavailable'));
+
+    const isTransit = currentSide === 'transit';
+    const endpoint = isTransit ? '/api/edit/transitpass' : '/api/edit/dispatch';
+    const requestBody = isTransit
+      ? { pass_id: Number(rowId) }
+      : { dispatch_id: Number(rowId) };
+
+    return new Promise((resolve, reject) => {
+      let request;
+      try {
+        request = post(endpoint, requestBody);
+      } catch (error) {
+        reject(error);
+        return;
+      }
+      if (!request || typeof request.subscribe !== 'function') {
+        reject(new Error('Detail API did not return an observable response'));
+        return;
+      }
+
+      let settled = false;
+      const fail = error => {
+        if (settled) return;
+        settled = true;
+        reject(error);
+      };
+
+      try {
+        request.subscribe({
+          next: response => {
+            if (settled) return;
+            try {
+              const fresh = response?.Data?.[0];
+              if (!fresh) {
+                fail(new Error('Detail API returned no selected record'));
+                return;
+              }
+
+              const oldKeys = [fresh.dispatch_id, fresh.pass_code, fresh.transit_no].filter(Boolean);
+              applySwap(fresh, 'pdf-refresh');
+              const newKeys = [fresh.dispatch_id, fresh.pass_code, fresh.transit_no].filter(Boolean);
+
+              Object.assign(selectedRow, fresh);
+              [...new Set([...oldKeys, ...newKeys, fresh.id].filter(value => value != null))]
+                .forEach(key => { DETAIL_CACHE[key] = fresh; });
+
+              const editedSnapshot = Object.assign({}, fresh);
+              if (Array.isArray(fresh.vehicles)) {
+                editedSnapshot.vehicles = fresh.vehicles.map(vehicle =>
+                  vehicle && typeof vehicle === 'object' ? { ...vehicle } : vehicle
+                );
+              }
+              EDITED_PDF_ROWS.set(String(rowId), editedSnapshot);
+
+              if (String(editState.rowRef?.id) === String(rowId)) {
+                editState.cached = fresh;
+              }
+
+              syncPdfRows(liveComp?.dataSource?.data);
+              settled = true;
+              resolve(fresh);
+            } catch (error) {
+              fail(error);
+            }
+          },
+          error: fail,
+          complete: () => fail(new Error('Detail API completed without a selected record'))
+        });
+      } catch (error) {
+        fail(error);
+      }
+    });
+  };
+
+  const pdfHookedMethods = new WeakMap();
+  const PDF_ORIGINAL_METHOD = '__swpOriginalPdfMethod';
+  const installPdfHooks = service => {
+    if (!service || typeof service !== 'object') return;
+
+    if (Object.prototype.hasOwnProperty.call(service, '__origTransitPDF') &&
+        typeof service.__origTransitPDF === 'function') {
+      service.generateTransitPDF = service.__origTransitPDF;
+      delete service.__origTransitPDF;
+    }
+
+    let hooked = pdfHookedMethods.get(service);
+    if (!hooked) {
+      hooked = new Set();
+      pdfHookedMethods.set(service, hooked);
+    }
+
+    const methodNames = new Set();
+    for (let proto = service; proto && proto !== Object.prototype; proto = Object.getPrototypeOf(proto)) {
+      Object.getOwnPropertyNames(proto).forEach(name => {
+        if (/pdf/i.test(name) && typeof service[name] === 'function') methodNames.add(name);
+      });
+    }
+
+    methodNames.forEach(name => {
+      if (hooked.has(name)) return;
+      const current = service[name];
+      const original = current[PDF_ORIGINAL_METHOD] || current;
+      const wrapped = function (...args) {
+        syncPdfRows(args);
+        return original.apply(this, args);
+      };
+      Object.defineProperty(wrapped, PDF_ORIGINAL_METHOD, { value: original });
+      service[name] = wrapped;
+      hooked.add(name);
+    });
+  };
+
+  installPdfHooks(comp?.dispatchPdfService);
 
   /* ═══════════════════════════════════════════════════════
      5b. XHR HOOKS
@@ -2227,12 +2402,17 @@ javascript:(async()=>{
 
   /* ── Auto-PDF helper ── */
   const clickRowPdfButton = (rowId) => {
+    const liveComp = getFreshComp() || comp;
+    installPdfHooks(liveComp?.dispatchPdfService);
+    syncPdfRows(liveComp?.dataSource?.data);
+
     const row = listRows.find(x => getRowId(x) === rowId);
     if (!row) { console.warn('[auto-pdf] row not in listRows', rowId); return false; }
     const passCode = getRowPassCode(row);
+    const passCodes = [...new Set([passCode, SWAPS.targetPassCode].filter(Boolean).map(String))];
 
     let rowEl = [...document.querySelectorAll('mat-row')]
-      .find(el => el.textContent.includes(passCode));
+      .find(el => passCodes.some(code => el.textContent.includes(code)));
 
     if (!rowEl) {
       const idx = listRows.findIndex(x => getRowId(x) === rowId);
@@ -2277,6 +2457,7 @@ javascript:(async()=>{
     const t0 = performance.now();
 
     const liveComp = getFreshComp() || comp;
+    installPdfHooks(liveComp?.dispatchPdfService);
     const ctorName = liveComp?.constructor?.name || '';
     const liveRegion = liveComp?.regionService || region;
 
@@ -2424,6 +2605,7 @@ javascript:(async()=>{
       return;
     }
     const liveComp = getFreshComp();
+    installPdfHooks(liveComp?.dispatchPdfService);
     const ctorNow = liveComp?.constructor?.name || '';
     if (ctorNow && ctorNow !== lastDetectedCtor) {
       lastDetectedCtor = ctorNow;
@@ -2479,8 +2661,9 @@ javascript:(async()=>{
     }
     const r = listRows.find(x => getRowId(x) === SWAPS.targetId);
     if (!r) { setStatus('select a row first', 'err'); return; }
-
     const isTransit = currentSide === 'transit';
+    const cacheKey = r.dispatch_id || r.pass_code || r.transit_no || r.id;
+    const cached = DETAIL_CACHE[cacheKey] || DETAIL_CACHE[r.id];
     const sp    = $('__swpSp').value.trim();
     const veh   = $('__swpVeh').value.trim();
     const vtype = $('__swpVType').value.trim();
@@ -2492,16 +2675,15 @@ javascript:(async()=>{
     if (sp && sp !== r.sp_no) {
       SWAPS.SP_NO[r.sp_no] = sp;
       changes.push(`sp_no ${r.sp_no} → ${sp}`);
+      if (cached) cached.sp_no = sp;
       r.sp_no = sp;
     }
     if (veh && veh !== r.vehicle_number) {
       SWAPS.VEHICLE[r.vehicle_number] = veh;
       changes.push(`vehicle ${r.vehicle_number} → ${veh}`);
+      if (cached) cached.vehicle_number = veh;
       r.vehicle_number = veh;
     }
-
-    const cacheKey = r.dispatch_id || r.pass_code || r.transit_no || r.id;
-    const cached = DETAIL_CACHE[cacheKey] || DETAIL_CACHE[r.id];
 
     const cachedV0 = cached && Array.isArray(cached.vehicles) ? (cached.vehicles[0] || {}) : {};
     const curVType = cachedV0.vehicle ?? cached?.vehicle ?? r.vehicle ?? '';
@@ -2635,11 +2817,13 @@ javascript:(async()=>{
       if (min && min !== r.mineral_name) {
         SWAPS.MINERAL[r.mineral_name] = min;
         changes.push(`mineral ${r.mineral_name} → ${min}`);
+        if (cached) cached.mineral_name = min;
         r.mineral_name = min;
       }
       if (!isNaN(mid) && mid !== r.mineral_id) {
         SWAPS.MINERAL_ID[r.mineral_id] = mid;
         changes.push(`mineral_id ${r.mineral_id} → ${mid}`);
+        if (cached) cached.mineral_id = mid;
         r.mineral_id = mid;
       }
     } else {
@@ -2721,6 +2905,19 @@ javascript:(async()=>{
       r.end_datetime = newEnd;
     }
 
+    const pdfCacheKey = r.dispatch_id || r.pass_code || r.transit_no || r.id;
+    const pdfCached = DETAIL_CACHE[pdfCacheKey] || DETAIL_CACHE[r.id] || cached;
+    EDITED_PDF_ROWS.set(String(SWAPS.targetId), Object.assign({}, pdfCached || {}, r));
+    const pdfRefresh = changes.length
+      ? refreshSelectedPdfRow(r.id).then(
+        () => true,
+        error => {
+          setStatus(`Detail refresh failed (${error?.message || error}); using current edits`, 'warn');
+          return false;
+        }
+      )
+      : Promise.resolve(false);
+
     const msg = []
       .concat(changes.length ? ['✓ ' + changes.join(' · ')] : [])
       .concat(warnings.length ? ['⚠ ' + warnings.join(' · ')] : [])
@@ -2728,12 +2925,19 @@ javascript:(async()=>{
 
     setStatus(msg, warnings.length ? 'err' : (changes.length ? 'ok' : ''));
 
+    if (!autoPdfEnabled && changes.length) {
+      pdfRefresh.then(refreshed => {
+        if (refreshed) setStatus(msg + ' · detail refreshed ✓', warnings.length ? 'err' : 'ok');
+      });
+    }
+
     if (autoPdfEnabled && !warnings.length) {
       const rowId = SWAPS.targetId;
       setStatus(msg + ' · PDF in 2 s…', 'ok');
-      setTimeout(() => {
+      setTimeout(async () => {
+        const refreshed = await pdfRefresh;
         const ok = clickRowPdfButton(rowId);
-        if (ok) setStatus(msg + ' · PDF ✓', 'ok');
+        if (ok) setStatus(msg + (changes.length && !refreshed ? ' · using current edits' : '') + ' · PDF ✓', 'ok');
         else    setStatus(msg + ' · PDF failed — click manually', 'warn');
       }, 2000);
     }
