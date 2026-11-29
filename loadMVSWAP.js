@@ -45,10 +45,16 @@ javascript:(async()=>{
     clock: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M9 2h6m-3 0v3"/>',
     refresh: '<path d="M20 11a8.1 8.1 0 0 0-14.9-4L3 9"/><path d="M3 4v5h5"/><path d="M4 13a8.1 8.1 0 0 0 14.9 4L21 15"/><path d="M21 20v-5h-5"/>',
     bolt: '<path d="m13 2-9 12h7l-1 8 10-13h-7z"/>',
+    sliders: '<path d="M4 21v-7m0-4V3m8 18v-9m0-4V3m8 18v-5m0-4V3M1 14h6m2-6h6m2 8h6"/>',
     help: '<circle cx="12" cy="12" r="9"/><path d="M9.6 9a2.5 2.5 0 1 1 4.7 1.2c-.8 1.1-2.3 1.5-2.3 3m0 3h.01"/>'
   };
   const svgIcon = (name, size = 14) =>
     `<svg class="swp-svg-icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${SVG_ICON_PATHS[name] || ''}</svg>`;
+
+  const APPEARANCE_DEFAULTS = Object.freeze({
+    width: 300,
+    height: 410
+  });
 
   /* debug gate — silences verbose logs unless explicitly enabled */
   const SWP_DEBUG = (localStorage.getItem('__swpDebug') ?? '0') === '1';
@@ -973,6 +979,30 @@ javascript:(async()=>{
       #__swapPanel .swp-api-ms.swp-warn { color: #fbbf24; }
       #__swapPanel .swp-api-ms.swp-err { color: #f87171; }
       #__swapPanel .swp-api-meta { color: #64748b; font-size: 8px; }
+      #__swapPanel .swp-settings-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 0 2px 2px 0; }
+      #__swapPanel .swp-settings-scroll::-webkit-scrollbar { width: 4px; }
+      #__swapPanel .swp-settings-scroll::-webkit-scrollbar-thumb { background: #334155; border-radius: 2px; }
+      #__swapPanel .swp-settings-intro { color: #64748b; font-size: 9px; margin: 0 0 6px; }
+      #__swapPanel .swp-settings-section {
+        border: 1px solid #1e293b; border-radius: 6px;
+        background: rgba(15,23,42,.55); padding: 6px; margin-bottom: 6px;
+      }
+      #__swapPanel .swp-settings-title {
+        color: #94a3b8; font-size: 9px; font-weight: 700;
+        margin: 0 0 5px; text-transform: uppercase; letter-spacing: .35px;
+      }
+      #__swapPanel .swp-settings-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
+      #__swapPanel .swp-setting-control { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+      #__swapPanel .swp-setting-control label { color: #94a3b8; font-size: 8px; font-weight: 600; }
+      #__swapPanel .swp-setting-control input,
+      #__swapPanel .swp-setting-control select {
+        box-sizing: border-box; width: 100%; min-width: 0;
+        background: #1e293b; color: #e2e8f0; border: 1px solid #334155;
+        border-radius: 4px; padding: 3px 5px; font: 10px 'Segoe UI', system-ui, sans-serif;
+      }
+      #__swapPanel .swp-setting-actions { display: flex; gap: 4px; flex-shrink: 0; margin-top: 5px; }
+      #__swapPanel .swp-setting-actions .swp-btn { flex: 1; justify-content: center; padding: 5px 3px; }
+      #__swapPanel .swp-settings-status { min-height: 13px; }
 
       #__swpHint {
         position: fixed; right: 12px; bottom: 12px; z-index: 999998;
@@ -1034,6 +1064,7 @@ javascript:(async()=>{
           <button class="swp-tab swp-active" data-tab="swap">Swap</button>
           <button class="swp-tab" data-tab="mimas">LOGIN</button>
           <button class="swp-tab" data-tab="api">API <span id="__swpApiCount" style="color:#22c55e">0</span></button>
+          <button class="swp-tab" data-tab="settings">${svgIcon('sliders', 11)} Settings</button>
         </div>
 
         <div class="swp-tabpane swp-active" data-pane="swap">
@@ -1208,6 +1239,31 @@ javascript:(async()=>{
           <div class="swp-api-list" id="__swpApiList">
             <div class="swp-empty">No API calls captured yet</div>
           </div>
+        </div>
+
+        <div class="swp-tabpane" data-pane="settings">
+          <div class="swp-settings-scroll">
+            <p class="swp-settings-intro">Panel size is saved to your Firebase account. The built-in design and colors stay unchanged.</p>
+            <section class="swp-settings-section">
+              <h3 class="swp-settings-title">Panel size</h3>
+              <div class="swp-settings-grid">
+                <div class="swp-setting-control">
+                  <label for="__swpAppearanceWidth">Width (260–700 px)</label>
+                  <input id="__swpAppearanceWidth" type="number" min="260" max="700" step="1" />
+                </div>
+                <div class="swp-setting-control">
+                  <label for="__swpAppearanceHeight">Height (300–900 px)</label>
+                  <input id="__swpAppearanceHeight" type="number" min="300" max="900" step="1" />
+                </div>
+              </div>
+            </section>
+          </div>
+          <div class="swp-setting-actions">
+            <button class="swp-btn swp-primary" id="__swpAppearanceSave">${svgIcon('check', 12)} Save</button>
+            <button class="swp-btn swp-back" id="__swpAppearanceReset">${svgIcon('refresh', 12)} Reset</button>
+            <button class="swp-btn swp-danger" id="__swpAppearanceRemove">${svgIcon('trash', 12)} Remove</button>
+          </div>
+          <div class="swp-status swp-settings-status" id="__swpAppearanceStatus" role="status"></div>
         </div>
       </div>
 
@@ -2120,6 +2176,211 @@ javascript:(async()=>{
     el.className = 'swp-status' + (kind ? ' swp-' + kind : '');
   };
 
+  const APPEARANCE_RANGES = {
+    width: [260, 700],
+    height: [300, 900]
+  };
+  let appearanceRef = null;
+  let appearanceListener = null;
+  let appearanceUid = null;
+  const appearanceInputId = key =>
+    '__swpAppearance' + key[0].toUpperCase() + key.slice(1);
+  const setAppearanceStatus = (message, kind = '') => {
+    const el = $('__swpAppearanceStatus');
+    if (!el) return;
+    renderStatus(el, message, kind);
+    el.className = 'swp-status swp-settings-status' + (kind ? ' swp-' + kind : '');
+  };
+
+  const normalizeAppearance = value => {
+    const raw = value && typeof value === 'object' ? value : {};
+    const normalized = { ...APPEARANCE_DEFAULTS };
+    Object.keys(APPEARANCE_RANGES).forEach(key => {
+      const [min, max] = APPEARANCE_RANGES[key];
+      const number = Number(raw[key]);
+      if (Number.isInteger(number) && number >= min && number <= max) normalized[key] = number;
+    });
+    return normalized;
+  };
+
+  const fillAppearanceForm = value => {
+    const theme = normalizeAppearance(value);
+    ['width', 'height'].forEach(key => {
+      $(appearanceInputId(key)).value = theme[key];
+    });
+  };
+
+  const readAppearanceForm = () => {
+    const theme = {};
+    for (const [key, [min, max]] of Object.entries(APPEARANCE_RANGES)) {
+      const input = $(appearanceInputId(key));
+      const number = Number(input.value);
+      if (!Number.isInteger(number) || number < min || number > max) {
+        setAppearanceStatus(`${input.previousElementSibling.textContent} must be ${min}–${max}.`, 'err');
+        input.focus();
+        return null;
+      }
+      theme[key] = number;
+    }
+    return theme;
+  };
+
+  const applyAppearance = value => {
+    const theme = normalizeAppearance(value);
+    const existingStyle = document.getElementById('__swpAppearanceStyles');
+    if (theme.width === APPEARANCE_DEFAULTS.width &&
+        theme.height === APPEARANCE_DEFAULTS.height) {
+      existingStyle?.remove();
+      return;
+    }
+    let style = existingStyle;
+    if (!style) {
+      style = document.createElement('style');
+      style.id = '__swpAppearanceStyles';
+    }
+    style.textContent = `
+      #__swapPanel {
+        width: ${theme.width}px !important;
+        height: ${theme.height}px !important;
+        max-width: calc(100vw - 24px) !important;
+        max-height: calc(100vh - 24px) !important;
+      }
+      #__swapPanel.swp-auth { height: auto !important; min-height: 0 !important; }
+    `;
+    if (!style.parentNode) document.head.appendChild(style);
+  };
+
+  const fillAndApplyAppearance = value => {
+    const theme = normalizeAppearance(value);
+    fillAppearanceForm(theme);
+    applyAppearance(theme);
+  };
+
+  const previewAppearance = () => {
+    const theme = readAppearanceForm();
+    if (!theme) return;
+    applyAppearance(theme);
+    setAppearanceStatus('Size preview only — save to keep it on this account.');
+  };
+
+  ['width', 'height'].forEach(key => {
+    const input = $(appearanceInputId(key));
+    input.addEventListener('input', previewAppearance);
+    input.addEventListener('change', previewAppearance);
+  });
+
+  let appearanceSaveBusy = false;
+  const getAppearanceRefForCurrentUser = () => {
+    const user = auth.currentUser;
+    if (!user?.uid) throw new Error('Sign in before saving your panel size');
+    if (typeof firebase.database !== 'function') {
+      throw new Error('Firebase Realtime Database is not available yet');
+    }
+    if (appearanceUid !== user.uid || !appearanceRef) {
+      throw new Error('Panel size settings are still loading; try again in a moment');
+    }
+    return appearanceRef;
+  };
+
+  $('__swpAppearanceSave').onclick = async () => {
+    if (appearanceSaveBusy) return;
+    const theme = readAppearanceForm();
+    if (!theme) return;
+    appearanceSaveBusy = true;
+    $('__swpAppearanceSave').disabled = true;
+    setAppearanceStatus('Saving to Firebase…');
+    try {
+      await getAppearanceRefForCurrentUser().set(theme);
+      applyAppearance(theme);
+      setAppearanceStatus('Panel size saved.', 'ok');
+    } catch (error) {
+      setAppearanceStatus(`Could not save panel size: ${error?.message || error}`, 'err');
+    } finally {
+      appearanceSaveBusy = false;
+      $('__swpAppearanceSave').disabled = false;
+    }
+  };
+
+  $('__swpAppearanceReset').onclick = async () => {
+    if (appearanceSaveBusy) return;
+    appearanceSaveBusy = true;
+    $('__swpAppearanceReset').disabled = true;
+    fillAndApplyAppearance(APPEARANCE_DEFAULTS);
+    setAppearanceStatus('Restoring and saving built-in panel size…');
+    try {
+      await getAppearanceRefForCurrentUser().set({ ...APPEARANCE_DEFAULTS });
+      setAppearanceStatus('Built-in panel size restored and saved.', 'ok');
+    } catch (error) {
+      setAppearanceStatus(`Default size applied locally but could not be saved: ${error?.message || error}`, 'err');
+    } finally {
+      appearanceSaveBusy = false;
+      $('__swpAppearanceReset').disabled = false;
+    }
+  };
+
+  $('__swpAppearanceRemove').onclick = async () => {
+    if (appearanceSaveBusy) return;
+    if (!confirm('Remove your saved panel size and restore the built-in size?')) return;
+    appearanceSaveBusy = true;
+    $('__swpAppearanceRemove').disabled = true;
+    try {
+      await getAppearanceRefForCurrentUser().remove();
+      fillAndApplyAppearance(APPEARANCE_DEFAULTS);
+      setAppearanceStatus('Saved panel size removed. Built-in size restored.', 'ok');
+    } catch (error) {
+      setAppearanceStatus(`Could not remove saved panel size: ${error?.message || error}`, 'err');
+    } finally {
+      appearanceSaveBusy = false;
+      $('__swpAppearanceRemove').disabled = false;
+    }
+  };
+
+  const stopAppearanceSync = () => {
+    if (appearanceRef && appearanceListener) appearanceRef.off('value', appearanceListener);
+    appearanceRef = null;
+    appearanceListener = null;
+    appearanceUid = null;
+  };
+
+  const startAppearanceSync = user => {
+    stopAppearanceSync();
+    fillAndApplyAppearance(APPEARANCE_DEFAULTS);
+    if (!user?.uid) {
+      setAppearanceStatus('Sign in to load your personal panel size.');
+      return;
+    }
+    if (typeof firebase.database !== 'function') {
+      setAppearanceStatus('Firebase Realtime Database is not available.', 'err');
+      return;
+    }
+
+    try {
+      appearanceUid = user.uid;
+      appearanceRef = firebase.database().ref(`users/${user.uid}/menuAppearance`);
+      appearanceListener = snapshot => {
+        const saved = snapshot.val();
+        if (saved == null) {
+          fillAndApplyAppearance(APPEARANCE_DEFAULTS);
+          setAppearanceStatus('No saved panel size — using the built-in size.');
+          return;
+        }
+        const theme = normalizeAppearance(saved);
+        fillAndApplyAppearance(theme);
+        setAppearanceStatus('Personal panel size loaded from Firebase.', 'ok');
+      };
+      appearanceRef.on('value', appearanceListener, error => {
+        setAppearanceStatus(`Could not load panel size: ${error?.message || error}`, 'err');
+      });
+      setAppearanceStatus('Loading personal panel size…');
+    } catch (error) {
+      stopAppearanceSync();
+      setAppearanceStatus(`Could not start panel size sync: ${error?.message || error}`, 'err');
+    }
+  };
+
+  fillAndApplyAppearance(APPEARANCE_DEFAULTS);
+  setAppearanceStatus('Sign in to load your personal panel size.');
+
   const renderSideBadge = (side) => {
     const el = $('__swpSideBadge');
     if (!el) return;
@@ -2253,19 +2514,27 @@ javascript:(async()=>{
 
   const startMenuLockSync = async (user) => {
     stopMenuLockSync();
+    stopAppearanceSync();
+    fillAndApplyAppearance(APPEARANCE_DEFAULTS);
     remoteMenuLocks = { swap: false, mimas: false };
     menuLockReady = false;
     menuLockMessage = 'Checking online page-lock status…';
     updateButtonLocks();
     updatePageLocks();
 
-    if (!user) return;
+    if (!user) {
+      startAppearanceSync(null);
+      return;
+    }
+    setAppearanceStatus('Connecting to personal settings…');
 
     try {
       await loadScript('https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js');
       if (typeof firebase.database !== 'function') {
         throw new Error('Firebase Realtime Database SDK did not initialize');
       }
+      if (auth.currentUser?.uid !== user.uid) return;
+      startAppearanceSync(user);
       menuLockRef = firebase.database().ref('controls/menuLocks');
       menuLockListener = snapshot => applyRemoteMenuLocks(snapshot.val() || {});
       menuLockRef.on('value', menuLockListener, error => {
@@ -2274,12 +2543,16 @@ javascript:(async()=>{
         updatePageLocks();
         setStatusList(`Online menu lock sync failed: ${error?.message || error}`, 'err');
       });
-      window.__swpMenuLockCleanup = () => stopMenuLockSync();
+      window.__swpMenuLockCleanup = () => {
+        stopMenuLockSync();
+        stopAppearanceSync();
+      };
     } catch (e) {
       menuLockReady = false;
       menuLockMessage = 'Online lock service is unavailable; page access is disabled.';
       updatePageLocks();
       setStatusList(`Online menu lock setup failed: ${e?.message || e}`, 'err');
+      setAppearanceStatus(`Firebase settings setup failed: ${e?.message || e}`, 'err');
     }
   };
 
