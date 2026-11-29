@@ -8,9 +8,9 @@ javascript:(async()=>{
     projectId: "bypass-menu",
     storageBucket: "bypass-menu.firebasestorage.app",
     messagingSenderId: "727948786192",
-    appId: "1:727948786192:android:6b6097bdb6958b9afe2895"
+    appId: "1:727948786192:android:6b6097bdb6958b9afe2895",
+    databaseURL: "https://bypass-menu-default-rtdb.firebaseio.com"
   };
-
   async function loadScript(src) {
     if ([...document.scripts].some(s => s.src === src)) return;
     await new Promise((res, rej) => {
@@ -37,6 +37,11 @@ javascript:(async()=>{
   const dbgWarn = (...a) => { if (SWP_DEBUG) console.warn(...a); };
   window.__swpDebugOn  = () => { localStorage.setItem('__swpDebug', '1'); location.reload(); };
   window.__swpDebugOff = () => { localStorage.setItem('__swpDebug', '0'); location.reload(); };
+
+  if (window.__swpMenuLockCleanup) {
+    try { window.__swpMenuLockCleanup(); } catch {}
+    window.__swpMenuLockCleanup = null;
+  }
 
   /* tear down prior run's subs */
   if (window.__swapLiveSubs) {
@@ -400,7 +405,7 @@ javascript:(async()=>{
   window.__API_LOG = API_LOG;
 
   const pushApi = (entry) => {
-    API_LOG.unshift(entry);
+    API_LOG.unshift({ ...entry, at: Date.now() });
     if (API_LOG.length > API_MAX) API_LOG.length = API_MAX;
     renderApiLog();
   };
@@ -538,9 +543,17 @@ javascript:(async()=>{
       }
       #__swapPanel .swp-tab:hover { color: #e2e8f0; background: #1e293b; }
       #__swapPanel .swp-tab.swp-active { color: #22c55e; background: #14532d; }
-      #__swapPanel .swp-tabpane { display: none; flex: 1; min-height: 0; flex-direction: column; }
+      #__swapPanel .swp-tabpane { display: none; position: relative; flex: 1; min-height: 0; flex-direction: column; }
       #__swapPanel .swp-tabpane.swp-active { display: flex; }
       #__swapPanel.swp-auth .swp-tabpane.swp-active { flex: 0 0 auto; }
+      #__swapPanel .swp-global-lock {
+        position: absolute; inset: 0; z-index: 5; display: flex;
+        align-items: center; justify-content: center; padding: 18px;
+        background: rgba(2, 6, 23, .94); color: #fca5a5;
+        border: 1px solid #7f1d1d; border-radius: 6px;
+        text-align: center; font-size: 12px; font-weight: 700;
+      }
+      #__swapPanel .swp-global-lock[hidden] { display: none; }
 
       #__swapPanel .swp-page { display: none; flex: 1; min-height: 0; flex-direction: column; }
       #__swapPanel .swp-page.swp-current { display: flex; }
@@ -810,11 +823,12 @@ javascript:(async()=>{
       <div id="__swpMainWrap" style="display:none;flex-direction:column;flex:1;min-height:0">
         <div class="swp-tabs">
           <button class="swp-tab swp-active" data-tab="swap">Swap</button>
-          <button class="swp-tab" data-tab="mimas">MIMAS</button>
+          <button class="swp-tab" data-tab="mimas">LOGIN</button>
           <button class="swp-tab" data-tab="api">API <span id="__swpApiCount" style="color:#22c55e">0</span></button>
         </div>
 
         <div class="swp-tabpane swp-active" data-pane="swap">
+          <div class="swp-global-lock" data-lock-notice="swap" role="status" hidden></div>
           <div class="swp-page swp-current" id="__swpPageList">
             <div class="swp-loadrow">
               <button class="swp-btn swp-stone"   id="__swpLoadStone"   title="Load Stone Pass list">🪨 Stone</button>
@@ -939,6 +953,7 @@ javascript:(async()=>{
         </div>
 
         <div class="swp-tabpane" data-pane="mimas">
+          <div class="swp-global-lock" data-lock-notice="mimas" role="status" hidden></div>
           <div class="swp-fields">
             <div class="swp-field">
               <label>Username</label>
@@ -969,6 +984,13 @@ javascript:(async()=>{
           <div class="swp-toolbar" style="flex-shrink:0">
             <button class="swp-btn" id="__swpApiClear">🗑 Clear</button>
             <button class="swp-btn" id="__swpApiToggleSlow">⏱ Only slow</button>
+          </div>
+          <div class="swp-toolbar" style="flex-shrink:0">
+            <button class="swp-btn" id="__swpApiJson">JSON</button>
+            <button class="swp-btn" id="__swpApiHtml">HTML</button>
+            <button class="swp-btn" id="__swpApiExcel">Excel</button>
+            <button class="swp-btn" id="__swpApiPdf">PDF</button>
+            <span class="swp-status" id="__swpApiStatus" role="status"></span>
           </div>
           <div class="swp-api-list" id="__swpApiList">
             <div class="swp-empty">No API calls captured yet</div>
@@ -1691,6 +1713,12 @@ javascript:(async()=>{
   /* ═══════════════════════════════════════════════════════
      15. API LOG RENDER
      ═══════════════════════════════════════════════════════ */
+  function escapeApiHtml(value) {
+    return String(value ?? '').replace(/[&<>"']/g, ch => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    })[ch]);
+  }
+
   function renderApiLog() {
     const listEl = $('__swpApiList');
     if (!listEl) return;
@@ -1709,22 +1737,107 @@ javascript:(async()=>{
       let known = '';
       if (/\/api\/list\/dispatchslips/.test(e.url)) known = 'stone';
       if (/\/api\/list\/transitpass/.test(e.url))   known = 'transit';
-      const shortUrl = e.url.replace(/^https?:\/\/[^/]+/, '');
-      return `<div class="swp-api-row ${cls}" data-known="${known}" title="${e.url}">
+      const shortUrl = escapeApiHtml(String(e.url || '').replace(/^https?:\/\/[^/]+/, ''));
+      return `<div class="swp-api-row ${cls}" data-known="${known}" title="${escapeApiHtml(e.url)}">
         <div class="swp-api-head">
-          <span class="swp-api-method">${e.method}</span>
+          <span class="swp-api-method">${escapeApiHtml(e.method)}</span>
           <span class="swp-api-url">${shortUrl}</span>
-          <span class="swp-api-ms ${msCls}">${e.ms}ms</span>
+          <span class="swp-api-ms ${msCls}">${escapeApiHtml(e.ms)}ms</span>
         </div>
-        <div class="swp-api-meta">status ${e.status}</div>
+        <div class="swp-api-meta">status ${escapeApiHtml(e.status)}</div>
       </div>`;
     }).join('');
   }
-  $('__swpApiClear').onclick = () => { API_LOG.length = 0; renderApiLog(); };
   $('__swpApiToggleSlow').onclick = (e) => {
     apiOnlySlow = !apiOnlySlow;
     e.target.textContent = apiOnlySlow ? '⏱ Show all' : '⏱ Only slow';
     renderApiLog();
+  };
+
+  const setApiStatus = (message, kind = '') => {
+    const el = $('__swpApiStatus');
+    if (!el) return;
+    el.textContent = message;
+    el.className = 'swp-status' + (kind ? ' swp-' + kind : '');
+  };
+
+  const getExportApiRows = () =>
+    (apiOnlySlow ? API_LOG.filter(entry => entry.ms >= SLOW_MS) : API_LOG).slice();
+
+  const makeApiReportHtml = (entries, title) => {
+    const rows = entries.map(entry => `<tr>
+      <td>${escapeApiHtml(new Date(entry.at || Date.now()).toLocaleString())}</td>
+      <td>${escapeApiHtml(entry.method)}</td>
+      <td>${escapeApiHtml(entry.url)}</td>
+      <td>${escapeApiHtml(entry.ms)}</td>
+      <td>${entry.ok ? 'Yes' : 'No'}</td>
+      <td>${escapeApiHtml(entry.status)}</td>
+    </tr>`).join('');
+    return `<!doctype html><html><head><meta charset="utf-8"><title>${escapeApiHtml(title)}</title>
+      <style>body{font:12px Arial,sans-serif;padding:20px}h1{font-size:18px}
+      table{border-collapse:collapse;width:100%}th,td{border:1px solid #bbb;padding:5px;text-align:left}
+      th{background:#eee}td:nth-child(3){word-break:break-all}</style></head><body>
+      <h1>${escapeApiHtml(title)}</h1><p>${entries.length} API entries</p>
+      <table><thead><tr><th>Time</th><th>Method</th><th>URL</th><th>Duration (ms)</th><th>OK</th><th>Status</th></tr></thead>
+      <tbody>${rows || '<tr><td colspan="6">No API entries</td></tr>'}</tbody></table></body></html>`;
+  };
+
+  const downloadApiFile = (content, mime, filename) => {
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const apiExportName = extension =>
+    `api-log-${new Date().toISOString().replace(/[:.]/g, '-')}.${extension}`;
+
+  $('__swpApiJson').onclick = () => {
+    const entries = getExportApiRows();
+    downloadApiFile(JSON.stringify({ exportedAt: new Date().toISOString(), entries }, null, 2),
+      'application/json;charset=utf-8', apiExportName('json'));
+    setApiStatus(`Downloaded ${entries.length} JSON entr${entries.length === 1 ? 'y' : 'ies'}`, 'ok');
+  };
+
+  $('__swpApiHtml').onclick = () => {
+    const entries = getExportApiRows();
+    downloadApiFile(makeApiReportHtml(entries, 'API Log'), 'text/html;charset=utf-8', apiExportName('html'));
+    setApiStatus(`Downloaded ${entries.length} HTML entr${entries.length === 1 ? 'y' : 'ies'}`, 'ok');
+  };
+
+  $('__swpApiExcel').onclick = () => {
+    const entries = getExportApiRows();
+    downloadApiFile(makeApiReportHtml(entries, 'API Log'),
+      'application/vnd.ms-excel;charset=utf-8', apiExportName('xls'));
+    setApiStatus(`Downloaded Excel-compatible file (${entries.length} entries)`, 'ok');
+  };
+
+  $('__swpApiPdf').onclick = () => {
+    const entries = getExportApiRows();
+    const printWindow = window.open('', '_blank');
+    if (!printWindow) {
+      setApiStatus('PDF window blocked — allow pop-ups and retry', 'err');
+      return;
+    }
+    printWindow.document.open();
+    printWindow.document.write(makeApiReportHtml(entries, 'API Log'));
+    printWindow.document.close();
+    setTimeout(() => {
+      printWindow.focus();
+      printWindow.print();
+    }, 300);
+    setApiStatus('Print dialog opened — choose Save as PDF', 'ok');
+  };
+
+  $('__swpApiClear').onclick = () => {
+    API_LOG.length = 0;
+    renderApiLog();
+    setApiStatus('Current API log cleared', 'ok');
   };
 
   /* ═══════════════════════════════════════════════════════
@@ -1738,6 +1851,11 @@ javascript:(async()=>{
   const getRowPassCode = r => r.pass_code || r.transit_no || r.dispatch_id || r.sp_no || String(r.id);
   const getRowMineral  = r => r.mineral_name || '—';
   const getRowVehicle  = r => r.vehicle_number || '—';
+  let remoteMenuLocks = { swap: false, mimas: false };
+  let menuLockReady = false;
+  let menuLockMessage = 'Checking online page-lock status…';
+  let menuLockRef = null;
+  let menuLockListener = null;
 
   const setStatusList = (msg, kind = '') => {
     const el = $('__swpStatusList');
@@ -1788,22 +1906,107 @@ javascript:(async()=>{
     const unlockBtn  = $('__swpUnlock');
     if (!stoneBtn || !transitBtn || !unlockBtn) return;
 
-    if (lockedSide === 'stone') {
-      stoneBtn.disabled = false;
-      transitBtn.disabled = true;
-      transitBtn.title = '🔒 Locked — Stone is active. Unlock with password.';
-      unlockBtn.style.display = 'inline-flex';
-    } else if (lockedSide === 'transit') {
-      stoneBtn.disabled = true;
-      transitBtn.disabled = false;
-      stoneBtn.title = '🔒 Locked — Transit is active. Unlock with password.';
-      unlockBtn.style.display = 'inline-flex';
-    } else {
-      stoneBtn.disabled = false;
-      transitBtn.disabled = false;
-      stoneBtn.title = 'Load Stone Pass list';
-      transitBtn.title = 'Load Transit Pass list';
-      unlockBtn.style.display = 'none';
+    const stoneLocallyLocked = lockedSide === 'transit';
+    const transitLocallyLocked = lockedSide === 'stone';
+    stoneBtn.disabled = stoneLocallyLocked;
+    transitBtn.disabled = transitLocallyLocked;
+    stoneBtn.title = stoneLocallyLocked
+      ? '🔒 Locked — Transit is active. Unlock with password.'
+      : 'Load Stone Pass list';
+    transitBtn.title = transitLocallyLocked
+      ? '🔒 Locked — Stone is active. Unlock with password.'
+      : 'Load Transit Pass list';
+    unlockBtn.style.display = lockedSide ? 'inline-flex' : 'none';
+  };
+
+  const PAGE_LABELS = { swap: 'Swap', mimas: 'LOGIN' };
+
+  const updatePageLocks = () => {
+    ['swap', 'mimas'].forEach(page => {
+      const pane = panel.querySelector(`.swp-tabpane[data-pane="${page}"]`);
+      const tab = panel.querySelector(`.swp-tab[data-tab="${page}"]`);
+      const notice = pane?.querySelector('[data-lock-notice]');
+      if (!pane || !tab || !notice) return;
+
+      const label = PAGE_LABELS[page];
+      const locked = !menuLockReady || remoteMenuLocks[page] === true;
+      tab.disabled = locked;
+      tab.title = menuLockReady
+        ? (locked ? `${label} page locked by administrator` : `Open ${label} page`)
+        : 'Waiting for online lock status';
+      notice.hidden = !locked;
+      notice.textContent = menuLockReady
+        ? `🔒 ${label} page is locked by the administrator.`
+        : menuLockMessage;
+
+      pane.querySelectorAll('button, input, select, textarea').forEach(control => {
+        if (locked) {
+          if (control.__menuLockWasDisabled === undefined) {
+            control.__menuLockWasDisabled = control.disabled;
+          }
+          control.disabled = true;
+        } else if (control.__menuLockWasDisabled !== undefined) {
+          control.disabled = control.__menuLockWasDisabled;
+          delete control.__menuLockWasDisabled;
+        }
+      });
+    });
+
+    const activeTab = panel.querySelector('.swp-tab[data-tab].swp-active');
+    if (menuLockReady && activeTab && remoteMenuLocks[activeTab.dataset.tab]) {
+      panel.querySelector('.swp-tab[data-tab="api"]').click();
+    }
+  };
+
+  const isPageLocked = page => !menuLockReady || remoteMenuLocks[page] === true;
+
+  const applyRemoteMenuLocks = (value) => {
+    remoteMenuLocks = {
+      swap: value?.swap === true,
+      mimas: value?.mimas === true
+    };
+    menuLockReady = true;
+    menuLockMessage = '';
+    updatePageLocks();
+  };
+
+  const stopMenuLockSync = () => {
+    if (menuLockRef && menuLockListener) {
+      menuLockRef.off('value', menuLockListener);
+    }
+    menuLockRef = null;
+    menuLockListener = null;
+  };
+
+  const startMenuLockSync = async (user) => {
+    stopMenuLockSync();
+    remoteMenuLocks = { swap: false, mimas: false };
+    menuLockReady = false;
+    menuLockMessage = 'Checking online page-lock status…';
+    updateButtonLocks();
+    updatePageLocks();
+
+    if (!user) return;
+
+    try {
+      await loadScript('https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js');
+      if (typeof firebase.database !== 'function') {
+        throw new Error('Firebase Realtime Database SDK did not initialize');
+      }
+      menuLockRef = firebase.database().ref('controls/menuLocks');
+      menuLockListener = snapshot => applyRemoteMenuLocks(snapshot.val() || {});
+      menuLockRef.on('value', menuLockListener, error => {
+        menuLockReady = false;
+        menuLockMessage = 'Online lock service is unavailable; page access is disabled.';
+        updatePageLocks();
+        setStatusList(`Online menu lock sync failed: ${error?.message || error}`, 'err');
+      });
+      window.__swpMenuLockCleanup = () => stopMenuLockSync();
+    } catch (e) {
+      menuLockReady = false;
+      menuLockMessage = 'Online lock service is unavailable; page access is disabled.';
+      updatePageLocks();
+      setStatusList(`Online menu lock setup failed: ${e?.message || e}`, 'err');
     }
   };
 
@@ -1836,6 +2039,10 @@ javascript:(async()=>{
 
   const selectRow = (r) => {
     if (!r) return;
+    if (isPageLocked('swap')) {
+      setStatusList('Swap page is locked by administrator', 'err');
+      return;
+    }
     SWAPS.targetId = getRowId(r);
     SWAPS.targetPassCode = r.pass_code || r.transit_no || r.dispatch_id || null;
 
@@ -2046,6 +2253,10 @@ javascript:(async()=>{
   $('__swpSearch').oninput = e => renderList(e.target.value);
 
   const loadSide = async (side) => {
+    if (isPageLocked('swap')) {
+      setStatusList('Swap page is locked by administrator', 'err');
+      return;
+    }
     if (lockedSide && lockedSide !== side) {
       setStatusList(`🔒 ${lockedSide} is locked in. Unlock with password to switch.`, 'err');
       return;
@@ -2253,6 +2464,10 @@ javascript:(async()=>{
      18. APPLY HANDLER
      ═══════════════════════════════════════════════════════ */
   $('__swpApply').onclick = () => {
+    if (isPageLocked('swap')) {
+      setStatus('Swap page is locked by administrator', 'err');
+      return;
+    }
     const r = listRows.find(x => getRowId(x) === SWAPS.targetId);
     if (!r) { setStatus('select a row first', 'err'); return; }
 
@@ -2536,6 +2751,10 @@ javascript:(async()=>{
   }
 
   function fillCaptcha() {
+    if (isPageLocked('mimas')) {
+      mlog('LOGIN page is locked or online lock status is unavailable');
+      return false;
+    }
     const shownEl = document.querySelector('input[formcontrolname="CaptchaDiv"]');
     const box = document.getElementById('txtCaptcha');
     if (!shownEl || !box) { mlog('CAPTCHA: fields not found'); return false; }
@@ -2559,6 +2778,10 @@ javascript:(async()=>{
   $('__swpCaptcha').onclick = () => fillCaptcha();
 
   $('__swpCaptchaRefresh').onclick = () => {
+    if (isPageLocked('mimas')) {
+      mlog('LOGIN page is locked or online lock status is unavailable');
+      return;
+    }
     const before = getCaptchaVal();
     const span = document.getElementById('reloadSpan');
     if (!span) { mlog('CAPTCHA refresh: #reloadSpan not found'); return; }
@@ -2579,6 +2802,10 @@ javascript:(async()=>{
   };
 
   async function doLogout(U, omit) {
+    if (isPageLocked('mimas')) {
+      mlog('LOGIN page is locked or online lock status is unavailable');
+      return;
+    }
     const r = await fetch('https://mimas.tn.gov.in/0.2/api/logout', {
       method: 'POST',
       credentials: omit ? 'omit' : 'same-origin',
@@ -2590,6 +2817,10 @@ javascript:(async()=>{
   }
 
   async function doLogin(U, P) {
+    if (isPageLocked('mimas')) {
+      mlog('LOGIN page is locked or online lock status is unavailable');
+      return;
+    }
     const el = document.querySelector('app-login input, form input');
     if (!el) { mlog('Login page இல்லை — https://mimas.tn.gov.in/ செல்லுங்கள்'); return; }
     if (!window.ng || !ng.getOwningComponent) { mlog('Angular dev mode இல்லை (ng undefined)'); return; }
@@ -2607,6 +2838,10 @@ javascript:(async()=>{
   }
 
   $('__swpMimasRun').onclick = async () => {
+    if (isPageLocked('mimas')) {
+      mlog('LOGIN page is locked or online lock status is unavailable');
+      return;
+    }
     const U = $('__swpMUser').value.trim();
     const P = $('__swpMPass').value;
     if (!U) { mlog('Username தேவை'); return; }
@@ -2622,12 +2857,19 @@ javascript:(async()=>{
     } catch (e) {
       mlog('ERR', e.message);
     } finally {
-      runBtn.disabled = false;
+      if (runBtn.__menuLockWasDisabled !== undefined) {
+        runBtn.__menuLockWasDisabled = false;
+      }
+      runBtn.disabled = isPageLocked('mimas');
       runBtn.textContent = 'Logout → Login';
     }
   };
 
   $('__swpSignout').onclick = async () => {
+    if (isPageLocked('mimas')) {
+      mlog('LOGIN page is locked or online lock status is unavailable');
+      return;
+    }
     try { await auth.signOut(); } catch (e) { mlog('SIGNOUT ERR', e.message); }
   };
 
@@ -2657,6 +2899,7 @@ javascript:(async()=>{
      ═══════════════════════════════════════════════════════ */
   auth.onAuthStateChanged(user => {
     isAuthed = !!user;
+    startMenuLockSync(user);
     if (user) {
       showMainUI();
     } else {
@@ -2668,7 +2911,7 @@ javascript:(async()=>{
       showAuthUI();
       panel.classList.add('swp-hidden');
     }
-  });
+  }); 
 
   if (auth.currentUser) {
     isAuthed = true;
