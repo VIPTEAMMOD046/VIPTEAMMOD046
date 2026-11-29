@@ -32,6 +32,12 @@ javascript:(async()=>{
   if (!firebase.apps.length) firebase.initializeApp(FIREBASE_CONFIG);
   const auth = firebase.auth();
 
+  /* debug gate — silences verbose logs unless explicitly enabled */
+  const SWP_DEBUG = (localStorage.getItem('__swpDebug') ?? '0') === '1';
+  const dbgWarn = (...a) => { if (SWP_DEBUG) console.warn(...a); };
+  window.__swpDebugOn  = () => { localStorage.setItem('__swpDebug', '1'); location.reload(); };
+  window.__swpDebugOff = () => { localStorage.setItem('__swpDebug', '0'); location.reload(); };
+
   /* tear down prior run's subs */
   if (window.__swapLiveSubs) {
     window.__swapLiveSubs.forEach(s => { try { s.unsubscribe(); } catch {} });
@@ -164,7 +170,6 @@ javascript:(async()=>{
         if (typeof v !== 'string') return;
         if (!/^[A-Za-z]/.test(v)) return;
         if (v in SWAPS.DISP_NO) {
-          console.log('[DISP-SWAP]', k, v, '→', SWAPS.DISP_NO[v]);
           r[k] = SWAPS.DISP_NO[v];
           hit = true;
         }
@@ -351,7 +356,6 @@ javascript:(async()=>{
             if (ck && !DETAIL_CACHE[ck]) {
               DETAIL_CACHE[ck] = JSON.parse(JSON.stringify(row));
               if (row.id != null && !DETAIL_CACHE[row.id]) DETAIL_CACHE[row.id] = DETAIL_CACHE[ck];
-              console.log('[XHR-CACHE] cached edit row:', ck, '→ driver:', row.driver_name);
             }
           } catch (e) {
             console.warn('[XHR-CACHE] parse failed:', e.message);
@@ -377,7 +381,6 @@ javascript:(async()=>{
             });
             if (window.__MINUTE_RESPONSES.length > 20) window.__MINUTE_RESPONSES.shift();
             window.__LAST_MINUTES_RESP = { res, at: Date.now() };
-            console.log('[MINUTES] captured km=', this.__minuteReq?.kilo_meter, '→', res?.Data);
           } catch {}
         }, { once: true });
       }
@@ -385,7 +388,6 @@ javascript:(async()=>{
       return _xhrSend.apply(this, arguments);
     };
 
-    console.log('✅ XHR hooks installed (edit-row + /api/get/minutes ring buffer)');
   }
 
   /* ═══════════════════════════════════════════════════════
@@ -394,6 +396,7 @@ javascript:(async()=>{
   const API_LOG = [];
   const API_MAX = 50;
   const SLOW_MS = 500;
+  let apiOnlySlow = false;
   window.__API_LOG = API_LOG;
 
   const pushApi = (entry) => {
@@ -1223,6 +1226,140 @@ javascript:(async()=>{
     return Math.round(total);
   };
 
+  /* ── GPS CHECK — silent lookup, non-blocking toast ── */
+  const GPS_CACHE = Object.create(null);
+
+  const gpsToast = (msg, ok) => {
+    const div = document.createElement('div');
+    div.textContent = msg;
+    Object.assign(div.style, {
+      position: 'fixed', top: '12px', right: '12px', zIndex: 1000000,
+      background: ok ? '#14532d' : '#450a0a',
+      color: ok ? '#bbf7d0' : '#fca5a5',
+      border: '1px solid ' + (ok ? '#22c55e' : '#991b1b'),
+      padding: '8px 12px', borderRadius: '6px',
+      font: '600 12px system-ui, sans-serif',
+      boxShadow: '0 4px 12px rgba(0,0,0,.5)',
+      whiteSpace: 'pre-line', maxWidth: '320px'
+    });
+    document.body.appendChild(div);
+    setTimeout(() => div.remove(), 4000);
+  };
+
+  const checkVehicleGps = async (rawPlate) => {
+    const plate = String(rawPlate || '').toUpperCase().trim();
+    if (!plate || plate.length < 5) return null;
+    if (!/^[A-Z]{2}[0-9A-Z]/.test(plate)) return null;
+    if (GPS_CACHE[plate]) return GPS_CACHE[plate];
+
+    const liveComp   = getFreshComp() || comp;
+    const liveRegion = liveComp?.regionService || region;
+    if (!liveRegion?.getVehicleList) {
+      dbgWarn('[GPS] getVehicleList not available');
+      return null;
+    }
+
+    try {
+      const res = await new Promise((resolve, reject) =>
+        liveRegion.getVehicleList(plate).subscribe({ next: resolve, error: reject })
+      );
+
+      const rows = Array.isArray(res?.Data) ? res.Data
+                 : Array.isArray(res?.Data?.items) ? res.Data.items
+                 : Array.isArray(res?.Data?.records) ? res.Data.records
+                 : [];
+      const row = rows.find(r =>
+        String(r.vehicle_register_number || '').toUpperCase().trim() === plate
+      );
+
+      if (!row) {
+        GPS_CACHE[plate] = { found: false, plate };
+        return GPS_CACHE[plate];
+      }
+
+      const result = {
+        found:        true,
+        plate:        row.vehicle_register_number || plate,
+        installed:    Number(row.isinstalled) === 1,
+        installed_on: row.installed_on || '',
+        owner:        row.owner_name || '',
+        contact:      row.owner_contact || '',
+        raw:          row,
+      };
+      GPS_CACHE[plate] = result;
+      return result;
+    } catch (e) {
+      dbgWarn('[GPS] lookup failed for', plate, e?.message || e);
+      return null;
+    }
+  };
+
+  const showGpsAlert = (result) => {
+    if (!result) return;
+    if (!result.found) {
+      alert(`❌ No GPS record found for ${result.plate}`);
+      return;
+    }
+    if (result.installed) {
+      alert(
+        `✅ GPS INSTALLED\n\n` +
+        `Vehicle      : ${result.plate}\n` +
+        `Installed On : ${result.installed_on || '-'}\n` +
+        `Owner        : ${result.owner || '-'}\n` +
+        `Contact      : ${result.contact || '-'}`
+      );
+    } else {
+      alert(
+        `❌ GPS NOT INSTALLED\n\n` +
+        `Vehicle : ${result.plate}\n` +
+        `Owner   : ${result.owner || '-'}\n` +
+        `Contact : ${result.contact || '-'}`
+      );
+    }
+  };
+
+  const wireGpsCheckOnField = (fieldEl) => {
+    if (!fieldEl || fieldEl.__gpsWired) return;
+    fieldEl.__gpsWired = true;
+
+    let lastChecked = '';
+    let checkTimer = null;
+    fieldEl.__gpsReset = () => { lastChecked = ''; };
+
+    const runCheck = async () => {
+      clearTimeout(checkTimer);
+      checkTimer = null;
+      const plate = fieldEl.value.trim().toUpperCase();
+      if (!plate || plate === lastChecked) return;
+      lastChecked = plate;
+      const r = await checkVehicleGps(plate);
+      if (fieldEl.value.trim().toUpperCase() !== plate) return;
+      if (r) showGpsAlert(r);
+      else dbgWarn('[GPS] no result for', plate);
+    };
+
+    fieldEl.addEventListener('blur', runCheck);
+    fieldEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); fieldEl.blur(); }
+    });
+    fieldEl.addEventListener('input', () => {
+      const plate = fieldEl.value.trim().toUpperCase();
+      if (plate !== lastChecked) lastChecked = '';
+      clearTimeout(checkTimer);
+      if (fieldEl.id === '__swpSearch' && plate.length >= 9 && /^[A-Z]{2}[0-9A-Z]/.test(plate)) {
+        checkTimer = setTimeout(runCheck, 700);
+      }
+    });
+  };
+
+  wireGpsCheckOnField($('__swpVeh'));
+  wireGpsCheckOnField($('__swpSearch'));
+
+  const resetGpsGate = () => {
+    const el = $('__swpVeh');
+    if (el && el.__gpsReset) el.__gpsReset();
+  };
+
   let editState = {
     rowRef: null,
     cached: null,
@@ -1554,7 +1691,6 @@ javascript:(async()=>{
   /* ═══════════════════════════════════════════════════════
      15. API LOG RENDER
      ═══════════════════════════════════════════════════════ */
-  let apiOnlySlow = false;
   function renderApiLog() {
     const listEl = $('__swpApiList');
     if (!listEl) return;
@@ -1743,6 +1879,9 @@ javascript:(async()=>{
     $('__swpStart').value = editState.originalStart;
     $('__swpEnd').value   = editState.originalEnd;
 
+    /* re-arm GPS check for the new plate */
+    resetGpsGate();
+
     [ '__swpDist','__swpHrs','__swpStart','__swpEnd' ].forEach(id => setFieldAuto($(id), false));
 
     $('__swpTnWrap').style.display   = isTransit ? '' : 'none';
@@ -1823,6 +1962,8 @@ javascript:(async()=>{
               $('__swpStart').value = editState.originalStart;
               $('__swpEnd').value   = editState.originalEnd;
 
+              resetGpsGate();
+
               if (!isTransit) {
                 if (d.mineral_name) $('__swpMin').value = d.mineral_name;
                 if (d.mineral_id)   $('__swpMid').value = d.mineral_id;
@@ -1899,7 +2040,6 @@ javascript:(async()=>{
     setTimeout(() => { rowEl.style.outline = ''; }, 1500);
 
     pdfBtn.click();
-    console.log('[auto-pdf] clicked PDF for', passCode);
     return true;
   };
 
@@ -2191,7 +2331,6 @@ javascript:(async()=>{
         if (curDn) {
           SWAPS.DISP_NO[curDn] = newDn;
           changes.push(`dispatch_id ${curDn} → ${newDn}`);
-          console.log('[SWAP] DISP_NO:', SWAPS.DISP_NO);
         } else {
           warnings.push('dispatch_id: no original — open row on site first, then re-apply');
         }
@@ -2376,6 +2515,7 @@ javascript:(async()=>{
     editState.originalStart = '';
     editState.originalEnd = '';
     editState.lastComputedMinutes = null;
+    resetGpsGate();
     setStatus('target cleared', '');
     showPage('list');
   };
@@ -2504,7 +2644,7 @@ javascript:(async()=>{
     if (
       e.key === 'Enter' &&
       e.target.tagName === 'INPUT' &&
-      !['__swpSearch', '__swpMPass', '__swpDist', '__swpTn', '__swpDisp'].includes(e.target.id)
+      !['__swpSearch', '__swpMPass', '__swpDist', '__swpVeh', '__swpTn', '__swpDisp'].includes(e.target.id)
     ) {
       e.preventDefault();
       $('__swpApply').click();
