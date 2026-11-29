@@ -32,6 +32,24 @@ javascript:(async()=>{
   if (!firebase.apps.length) firebase.initializeApp(FIREBASE_CONFIG);
   const auth = firebase.auth();
 
+  const SVG_ICON_PATHS = {
+    mountain: '<path d="m3 20 6-12 4 7 3-10 5 15H3Z"/><path d="m8 10 2 3"/>',
+    truck: '<path d="M3 6h11v11H3z"/><path d="M14 10h4l3 3v4h-7z"/><circle cx="7.5" cy="18" r="1.5"/><circle cx="17.5" cy="18" r="1.5"/>',
+    lock: '<rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>',
+    unlock: '<rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 7.5-2"/>',
+    check: '<path d="m5 12 4 4L19 6"/>',
+    close: '<path d="m6 6 12 12M18 6 6 18"/>',
+    alert: '<path d="M10.3 3.9 2.5 18a2 2 0 0 0 1.7 3h15.6a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4m0 4h.01"/>',
+    search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',
+    trash: '<path d="M3 6h18m-2 0-.9 14H5.9L5 6m4 0V4h6v2m-5 4v6m4-6v6"/>',
+    clock: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M9 2h6m-3 0v3"/>',
+    refresh: '<path d="M20 11a8.1 8.1 0 0 0-14.9-4L3 9"/><path d="M3 4v5h5"/><path d="M4 13a8.1 8.1 0 0 0 14.9 4L21 15"/><path d="M21 20v-5h-5"/>',
+    bolt: '<path d="m13 2-9 12h7l-1 8 10-13h-7z"/>',
+    help: '<circle cx="12" cy="12" r="9"/><path d="M9.6 9a2.5 2.5 0 1 1 4.7 1.2c-.8 1.1-2.3 1.5-2.3 3m0 3h.01"/>'
+  };
+  const svgIcon = (name, size = 14) =>
+    `<svg class="swp-svg-icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${SVG_ICON_PATHS[name] || ''}</svg>`;
+
   /* debug gate — silences verbose logs unless explicitly enabled */
   const SWP_DEBUG = (localStorage.getItem('__swpDebug') ?? '0') === '1';
   const dbgWarn = (...a) => { if (SWP_DEBUG) console.warn(...a); };
@@ -641,10 +659,9 @@ javascript:(async()=>{
   const oldLogin = document.getElementById('__swpLogin');
   if (oldLogin) oldLogin.remove();
 
-  if (!document.getElementById('__swapStyles')) {
-    const style = document.createElement('style');
-    style.id = '__swapStyles';
-    style.textContent = `
+  const style = document.getElementById('__swapStyles') || document.createElement('style');
+  style.id = '__swapStyles';
+  style.textContent = `
       #__swapPanel {
         position: fixed; right: 12px; bottom: 12px; z-index: 999999;
         width: 300px; height: 410px;
@@ -686,6 +703,10 @@ javascript:(async()=>{
         transition: all .15s; font-weight: 700;
       }
       #__swapPanel .swp-iconbtn:hover { color: #f87171; background: #1e293b; }
+      #__swapPanel .swp-svg-icon { display: inline-block; flex: 0 0 auto; vertical-align: -0.18em; }
+      #__swapPanel .swp-label-icons { display: inline-flex; gap: 3px; margin-left: 4px; vertical-align: -2px; }
+      #__swapPanel .swp-label-lock { color: #64748b; }
+      #__swapPanel .swp-label-auto { color: #fbbf24; }
 
       #__swapPanel .swp-autopdf-pill {
         display: inline-flex; align-items: center; gap: 4px;
@@ -725,7 +746,7 @@ javascript:(async()=>{
       #__swapPanel.swp-auth .swp-tabpane.swp-active { flex: 0 0 auto; }
       #__swapPanel .swp-global-lock {
         position: absolute; inset: 0; z-index: 5; display: flex;
-        align-items: center; justify-content: center; padding: 18px;
+        align-items: center; justify-content: center; gap: 7px; padding: 18px;
         background: rgba(2, 6, 23, .94); color: #fca5a5;
         border: 1px solid #7f1d1d; border-radius: 6px;
         text-align: center; font-size: 12px; font-weight: 700;
@@ -797,7 +818,19 @@ javascript:(async()=>{
         background: linear-gradient(135deg, #0284c7, #1d4ed8);
         box-shadow: 0 0 8px rgba(14,165,233,.4);
       }
-      #__swapPanel .swp-btn.swp-cap-mini { padding: 5px 0 !important; font-size: 12px !important; }
+      #__swapPanel .swp-btn.swp-cap-mini {
+        width: 30px; min-width: 30px; min-height: 26px;
+        box-sizing: border-box; padding: 0 !important;
+        position: relative; display: grid; place-items: center;
+        justify-self: stretch; align-self: stretch;
+        line-height: 0; font-size: 12px !important;
+      }
+      #__swapPanel .swp-btn.swp-cap-mini .swp-svg-icon {
+        position: absolute; inset: 0; margin: auto;
+        width: 14px !important; height: 14px !important;
+        min-width: 14px; min-height: 14px; max-width: none; max-height: none;
+        display: block; vertical-align: 0; overflow: visible; transform: none;
+      }
       #__swapPanel .swp-input {
         flex: 1; background: #1e293b; color: #e2e8f0;
         border: 1px solid #334155; border-radius: 5px;
@@ -844,8 +877,6 @@ javascript:(async()=>{
         display: block; color: #94a3b8; font-size: 9px;
         margin-bottom: 2px; font-weight: 600;
       }
-      #__swapPanel .swp-field label.swp-locked::after { content: ' 🔒'; font-size: 8px; }
-      #__swapPanel .swp-field label.swp-auto::after { content: ' ⚡'; font-size: 8px; color: #fbbf24; }
       #__swapPanel .swp-field input, #__swapPanel .swp-field select {
         width: 100%; background: #1e293b; color: #e2e8f0;
         border: 1px solid #334155; border-radius: 5px;
@@ -869,7 +900,9 @@ javascript:(async()=>{
       #__swapPanel .swp-status {
         margin-top: 5px; color: #64748b; font-size: 9px;
         min-height: 12px; word-break: break-word; flex-shrink: 0;
+        display: flex; align-items: flex-start; gap: 4px;
       }
+      #__swapPanel .swp-status > span { min-width: 0; }
       #__swapPanel .swp-status.swp-ok { color: #22c55e; }
       #__swapPanel .swp-status.swp-err { color: #f87171; }
       #__swapPanel .swp-status.swp-warn { color: #fbbf24; }
@@ -954,9 +987,8 @@ javascript:(async()=>{
         box-shadow: 0 0 14px rgba(34,197,94,.9), 0 0 0 3px rgba(34,197,94,.4);
       }
       @keyframes swpHintPulse { 0%,100% { opacity:.6;} 50% { opacity:1;} }
-    `;
-    document.head.appendChild(style);
-  }
+  `;
+  if (!style.parentNode) document.head.appendChild(style);
 
   /* ═══════════════════════════════════════════════════════
      8. PANEL MARKUP
@@ -971,7 +1003,7 @@ javascript:(async()=>{
         <button class="swp-autopdf-pill" id="__swpAutoPdf" title="Toggle auto-PDF 2s after Apply">
           <span class="dot"></span><span>PDF</span>
         </button>
-        <button class="swp-iconbtn" id="__swpClose" title="Hide">×</button>
+        <button class="swp-iconbtn" id="__swpClose" title="Hide" aria-label="Hide panel">${svgIcon('close', 13)}</button>
       </div>
     </div>
     <div class="swp-body">
@@ -1008,16 +1040,16 @@ javascript:(async()=>{
           <div class="swp-global-lock" data-lock-notice="swap" role="status" hidden></div>
           <div class="swp-page swp-current" id="__swpPageList">
             <div class="swp-loadrow">
-              <button class="swp-btn swp-stone"   id="__swpLoadStone"   title="Load Stone Pass list">🪨 Stone</button>
-              <button class="swp-btn swp-transit" id="__swpLoadTransit" title="Load Transit Pass list">🚚 Transit</button>
-              <button class="swp-btn swp-unlock"  id="__swpUnlock"      title="Enter password to unlock" style="display:none">🔓</button>
+              <button class="swp-btn swp-stone"   id="__swpLoadStone"   title="Load Stone Pass list">${svgIcon('mountain', 13)} Stone</button>
+              <button class="swp-btn swp-transit" id="__swpLoadTransit" title="Load Transit Pass list">${svgIcon('truck', 14)} Transit</button>
+              <button class="swp-btn swp-unlock"  id="__swpUnlock"      title="Enter password to unlock" aria-label="Unlock to switch sides" style="display:none">${svgIcon('unlock', 14)}</button>
             </div>
             <div class="swp-toolbar">
               <input class="swp-input" id="__swpSearch" placeholder="Filter pass / vehicle / mineral / driver" />
-              <span class="swp-side" id="__swpSideBadge">❔</span>
+              <span class="swp-side" id="__swpSideBadge"></span>
             </div>
             <div class="swp-list" id="__swpList">
-              <div class="swp-empty">Pick 🪨 Stone or 🚚 Transit above to load rows</div>
+              <div class="swp-empty">Choose Stone or Transit above to load rows</div>
             </div>
             <div class="swp-status" id="__swpStatusList"></div>
           </div>
@@ -1126,8 +1158,8 @@ javascript:(async()=>{
               </div>
             </div>
             <div class="swp-actions">
-              <button class="swp-btn swp-primary" id="__swpApply">✓ Apply</button>
-              <button class="swp-btn swp-danger" id="__swpClear">✕ Clear</button>
+              <button class="swp-btn swp-primary" id="__swpApply">${svgIcon('check', 13)} Apply</button>
+              <button class="swp-btn swp-danger" id="__swpClear">${svgIcon('close', 13)} Clear</button>
             </div>
             <div class="swp-status" id="__swpStatus"></div>
           </div>
@@ -1151,7 +1183,7 @@ javascript:(async()=>{
             </label>
             <div class="swp-caprow">
               <button class="swp-btn swp-cap" id="__swpCaptcha">Fill CAPTCHA</button>
-              <button class="swp-btn swp-danger swp-cap-mini" id="__swpCaptchaRefresh" title="Reload CAPTCHA">↻</button>
+              <button class="swp-btn swp-danger swp-cap-mini" id="__swpCaptchaRefresh" title="Reload CAPTCHA" aria-label="Reload CAPTCHA">${svgIcon('refresh', 14)}</button>
             </div>
           </div>
           <div class="swp-actions">
@@ -1163,8 +1195,8 @@ javascript:(async()=>{
 
         <div class="swp-tabpane" data-pane="api">
           <div class="swp-toolbar" style="flex-shrink:0">
-            <button class="swp-btn" id="__swpApiClear">🗑 Clear</button>
-            <button class="swp-btn" id="__swpApiToggleSlow">⏱ Only slow</button>
+            <button class="swp-btn" id="__swpApiClear">${svgIcon('trash', 13)} Clear</button>
+            <button class="swp-btn" id="__swpApiToggleSlow">${svgIcon('clock', 13)} Only slow</button>
           </div>
           <div class="swp-toolbar" style="flex-shrink:0">
             <button class="swp-btn" id="__swpApiJson">JSON</button>
@@ -1183,6 +1215,25 @@ javascript:(async()=>{
   `;
   document.body.appendChild(panel);
   const $ = id => panel.querySelector('#' + id);
+
+  const updateLabelIcons = label => {
+    if (!label) return;
+    const icons = [];
+    if (label.classList.contains('swp-locked')) icons.push(`<span class="swp-label-lock">${svgIcon('lock', 10)}</span>`);
+    if (label.classList.contains('swp-auto')) icons.push(`<span class="swp-label-auto">${svgIcon('bolt', 10)}</span>`);
+    let container = label.querySelector('.swp-label-icons');
+    if (!icons.length) {
+      container?.remove();
+      return;
+    }
+    if (!container) {
+      container = document.createElement('span');
+      container.className = 'swp-label-icons';
+      label.appendChild(container);
+    }
+    container.innerHTML = icons.join('');
+  };
+  panel.querySelectorAll('.swp-field label').forEach(updateLabelIcons);
 
   const hint = document.createElement('div');
   hint.id = '__swpHint';
@@ -1434,7 +1485,8 @@ javascript:(async()=>{
 
   const gpsToast = (msg, ok) => {
     const div = document.createElement('div');
-    div.textContent = msg;
+    div.innerHTML = `${svgIcon(ok ? 'check' : 'close', 15)}<span></span>`;
+    div.querySelector('span').textContent = msg;
     Object.assign(div.style, {
       position: 'fixed', top: '12px', right: '12px', zIndex: 1000000,
       background: ok ? '#14532d' : '#450a0a',
@@ -1443,8 +1495,10 @@ javascript:(async()=>{
       padding: '8px 12px', borderRadius: '6px',
       font: '600 12px system-ui, sans-serif',
       boxShadow: '0 4px 12px rgba(0,0,0,.5)',
-      whiteSpace: 'pre-line', maxWidth: '320px'
+      whiteSpace: 'pre-line', maxWidth: '320px',
+      display: 'flex', alignItems: 'flex-start', gap: '8px'
     });
+    div.querySelector('span').style.whiteSpace = 'pre-line';
     document.body.appendChild(div);
     setTimeout(() => div.remove(), 4000);
   };
@@ -1500,23 +1554,25 @@ javascript:(async()=>{
   const showGpsAlert = (result) => {
     if (!result) return;
     if (!result.found) {
-      alert(`❌ No GPS record found for ${result.plate}`);
+      gpsToast(`No GPS record found for ${result.plate}`, false);
       return;
     }
     if (result.installed) {
-      alert(
-        `✅ GPS INSTALLED\n\n` +
+      gpsToast(
+        `GPS INSTALLED\n\n` +
         `Vehicle      : ${result.plate}\n` +
         `Installed On : ${result.installed_on || '-'}\n` +
         `Owner        : ${result.owner || '-'}\n` +
-        `Contact      : ${result.contact || '-'}`
+        `Contact      : ${result.contact || '-'}`,
+        true
       );
     } else {
-      alert(
-        `❌ GPS NOT INSTALLED\n\n` +
+      gpsToast(
+        `GPS NOT INSTALLED\n\n` +
         `Vehicle : ${result.plate}\n` +
         `Owner   : ${result.owner || '-'}\n` +
-        `Contact : ${result.contact || '-'}`
+        `Contact : ${result.contact || '-'}`,
+        false
       );
     }
   };
@@ -1826,7 +1882,7 @@ javascript:(async()=>{
         pushStartToLiveForm();
         recalcEndFromStartAndMinutes();
 
-        setStatus('hours from site /api/get/minutes ✓ (start = now − 1 min)', 'ok');
+        setStatus('hours from site /api/get/minutes (start = now − 1 min)', 'ok');
       } else {
         const fb = await computeMinutesForDistance(
           d,
@@ -1843,7 +1899,7 @@ javascript:(async()=>{
           pushStartToLiveForm();
           recalcEndFromStartAndMinutes();
 
-          setStatus('site timed out — used fallback ✓ (start = now − 1 min)', 'warn');
+          setStatus('site timed out — used fallback (start = now − 1 min)', 'warn');
         } else {
           setStatus('no hours returned — enter hours manually', 'err');
         }
@@ -1931,14 +1987,14 @@ javascript:(async()=>{
   }
   $('__swpApiToggleSlow').onclick = (e) => {
     apiOnlySlow = !apiOnlySlow;
-    e.target.textContent = apiOnlySlow ? '⏱ Show all' : '⏱ Only slow';
+    e.currentTarget.innerHTML = `${svgIcon('clock', 13)} ${apiOnlySlow ? 'Show all' : 'Only slow'}`;
     renderApiLog();
   };
 
   const setApiStatus = (message, kind = '') => {
     const el = $('__swpApiStatus');
     if (!el) return;
-    el.textContent = message;
+    renderStatus(el, message, kind);
     el.className = 'swp-status' + (kind ? ' swp-' + kind : '');
   };
 
@@ -2032,32 +2088,59 @@ javascript:(async()=>{
   const getRowPassCode = r => r.pass_code || r.transit_no || r.dispatch_id || r.sp_no || String(r.id);
   const getRowMineral  = r => r.mineral_name || '—';
   const getRowVehicle  = r => r.vehicle_number || '—';
+  const STATUS_ICONS = { ok: 'check', warn: 'alert', err: 'close' };
+  const renderStatus = (el, message, kind = '', iconName = '') => {
+    el.replaceChildren();
+    const name = iconName || STATUS_ICONS[kind];
+    if (name) {
+      const icon = document.createElement('span');
+      icon.innerHTML = svgIcon(name, 12);
+      el.appendChild(icon);
+    }
+    const text = document.createElement('span');
+    text.textContent = message;
+    el.appendChild(text);
+  };
   let remoteMenuLocks = { swap: false, mimas: false };
   let menuLockReady = false;
   let menuLockMessage = 'Checking online page-lock status…';
   let menuLockRef = null;
   let menuLockListener = null;
 
-  const setStatusList = (msg, kind = '') => {
+  const setStatusList = (msg, kind = '', iconName = '') => {
     const el = $('__swpStatusList');
     if (!el) return;
-    el.textContent = msg;
+    renderStatus(el, msg, kind, iconName);
     el.className = 'swp-status' + (kind ? ' swp-' + kind : '');
   };
-  const setStatus = (msg, kind = '') => {
+  const setStatus = (msg, kind = '', iconName = '') => {
     const el = $('__swpStatus');
     if (!el) return;
-    el.textContent = msg;
+    renderStatus(el, msg, kind, iconName);
     el.className = 'swp-status' + (kind ? ' swp-' + kind : '');
   };
 
   const renderSideBadge = (side) => {
     const el = $('__swpSideBadge');
     if (!el) return;
-    if (side === 'stone')        { el.textContent = '🪨 Stone';   el.style.color = '#22c55e'; el.style.background = '#14532d'; }
-    else if (side === 'transit') { el.textContent = '🚚 Transit'; el.style.color = '#fbbf24'; el.style.background = '#451a03'; }
-    else                         { el.textContent = '❔';         el.style.color = '#94a3b8'; el.style.background = '#1e293b'; }
+    if (side === 'stone') {
+      el.innerHTML = `${svgIcon('mountain', 12)}<span>Stone</span>`;
+      el.style.color = '#22c55e';
+      el.style.background = '#14532d';
+    } else if (side === 'transit') {
+      el.innerHTML = `${svgIcon('truck', 13)}<span>Transit</span>`;
+      el.style.color = '#fbbf24';
+      el.style.background = '#451a03';
+    } else {
+      el.innerHTML = svgIcon('help', 13);
+      el.style.color = '#94a3b8';
+      el.style.background = '#1e293b';
+    }
+    el.style.display = 'inline-flex';
+    el.style.alignItems = 'center';
+    el.style.gap = '4px';
   };
+  renderSideBadge(currentSide);
 
   const lockField = (id, lblId, locked, lockedTitle = '', normalTitle = '') => {
     const el = $(id);
@@ -2065,7 +2148,10 @@ javascript:(async()=>{
     if (!el) return;
     el.disabled = !!locked;
     el.title = locked ? lockedTitle : normalTitle;
-    if (lbl) lbl.classList.toggle('swp-locked', !!locked);
+    if (lbl) {
+      lbl.classList.toggle('swp-locked', !!locked);
+      updateLabelIcons(lbl);
+    }
   };
 
   /* Transit-locked fields: licence, phone, destination, vehicle type */
@@ -2077,7 +2163,7 @@ javascript:(async()=>{
   ];
   const applyTransitLocks = (on) => {
     TRANSIT_LOCKED_FIELDS.forEach(([id, lblId]) => {
-      lockField(id, lblId, on, '🔒 Locked — not editable on Transit side', '');
+      lockField(id, lblId, on, 'Locked — not editable on Transit side', '');
     });
   };
 
@@ -2092,10 +2178,10 @@ javascript:(async()=>{
     stoneBtn.disabled = stoneLocallyLocked;
     transitBtn.disabled = transitLocallyLocked;
     stoneBtn.title = stoneLocallyLocked
-      ? '🔒 Locked — Transit is active. Unlock with password.'
+      ? 'Locked — Transit is active. Unlock with password.'
       : 'Load Stone Pass list';
     transitBtn.title = transitLocallyLocked
-      ? '🔒 Locked — Stone is active. Unlock with password.'
+      ? 'Locked — Stone is active. Unlock with password.'
       : 'Load Transit Pass list';
     unlockBtn.style.display = lockedSide ? 'inline-flex' : 'none';
   };
@@ -2116,9 +2202,15 @@ javascript:(async()=>{
         ? (locked ? `${label} page locked by administrator` : `Open ${label} page`)
         : 'Waiting for online lock status';
       notice.hidden = !locked;
-      notice.textContent = menuLockReady
-        ? `🔒 ${label} page is locked by the administrator.`
-        : menuLockMessage;
+      notice.replaceChildren();
+      if (menuLockReady) {
+        notice.insertAdjacentHTML('beforeend', svgIcon('lock', 15));
+        const text = document.createElement('span');
+        text.textContent = `${label} page is locked by the administrator.`;
+        notice.appendChild(text);
+      } else {
+        notice.textContent = menuLockMessage;
+      }
 
       pane.querySelectorAll('button, input, select, textarea').forEach(control => {
         if (locked) {
@@ -2373,8 +2465,8 @@ javascript:(async()=>{
               const bound = bindLiveForm();
               setStatus(
                 bound
-                  ? 'details loaded ✓ — live form bound (distance fires on blur)'
-                  : 'details loaded ✓ — edit then Apply',
+                  ? 'details loaded — live form bound (distance fires on blur)'
+                  : 'details loaded — edit then Apply',
                 'ok'
               );
             },
@@ -2391,8 +2483,8 @@ javascript:(async()=>{
       const bound = bindLiveForm();
       setStatus(
         bound
-          ? 'details from cache ✓ — live form bound'
-          : 'details from cache ✓',
+          ? 'details from cache — live form bound'
+          : 'details from cache',
         'ok'
       );
     } else {
@@ -2447,7 +2539,7 @@ javascript:(async()=>{
       return;
     }
     if (lockedSide && lockedSide !== side) {
-      setStatusList(`🔒 ${lockedSide} is locked in. Unlock with password to switch.`, 'err');
+      setStatusList(`${lockedSide} is locked in. Unlock with password to switch.`, 'err', 'lock');
       return;
     }
 
@@ -2513,7 +2605,7 @@ javascript:(async()=>{
       }
     } catch (e) {
       const msg = errReason || e?.message || String(e);
-      setStatusList(`❌ ${side} load failed: ${msg}`, 'err');
+      setStatusList(`${side} load failed: ${msg}`, 'err');
       return;
     }
 
@@ -2524,7 +2616,7 @@ javascript:(async()=>{
     if (rows.length) {
       lockedSide = side;
       updateButtonLocks();
-      setStatusList(`${side} — ${listRows.length} rows in ${ms}ms via ${via} — 🔒 LOCKED`, 'ok');
+      setStatusList(`${side} — ${listRows.length} rows in ${ms}ms via ${via} — LOCKED`, 'ok', 'lock');
     } else {
       setStatusList(`${side} — 0 rows in ${ms}ms via ${via}`, 'err');
     }
@@ -2539,9 +2631,9 @@ javascript:(async()=>{
     if (pwd === UNLOCK_PASSWORD) {
       lockedSide = null;
       updateButtonLocks();
-      setStatusList('🔓 Unlocked — you can switch sides now', 'ok');
+      setStatusList('Unlocked — you can switch sides now', 'ok', 'unlock');
     } else {
-      setStatusList('❌ Wrong password', 'err');
+      setStatusList('Wrong password', 'err');
     }
   };
 
@@ -2571,8 +2663,9 @@ javascript:(async()=>{
       renderSideBadge(detected);
       updateButtonLocks();
       setStatusList(
-        `🔍 Auto-detected ${detected} page — ${detected === 'stone' ? 'Transit' : 'Stone'} button locked. Click 🔓 to switch.`,
-        'ok'
+        `Auto-detected ${detected} page — ${detected === 'stone' ? 'Transit' : 'Stone'} button locked. Click Unlock to switch.`,
+        'ok',
+        'search'
       );
     } else if (lockedSide !== detected) {
       lockedSide = detected;
@@ -2580,8 +2673,9 @@ javascript:(async()=>{
       renderSideBadge(detected);
       updateButtonLocks();
       setStatusList(
-        `🔍 Page changed to ${detected} — auto-locked. Click 🔓 to unlock.`,
-        'ok'
+        `Page changed to ${detected} — auto-locked. Click Unlock to unlock.`,
+        'ok',
+        'search'
       );
     }
   };
@@ -2919,15 +3013,15 @@ javascript:(async()=>{
       : Promise.resolve(false);
 
     const msg = []
-      .concat(changes.length ? ['✓ ' + changes.join(' · ')] : [])
-      .concat(warnings.length ? ['⚠ ' + warnings.join(' · ')] : [])
+      .concat(changes.length ? [changes.join(' · ')] : [])
+      .concat(warnings.length ? ['Warnings: ' + warnings.join(' · ')] : [])
       .join(' | ') || 'no changes';
 
-    setStatus(msg, warnings.length ? 'err' : (changes.length ? 'ok' : ''));
+    setStatus(msg, warnings.length ? 'err' : (changes.length ? 'ok' : ''), warnings.length ? 'alert' : '');
 
     if (!autoPdfEnabled && changes.length) {
       pdfRefresh.then(refreshed => {
-        if (refreshed) setStatus(msg + ' · detail refreshed ✓', warnings.length ? 'err' : 'ok');
+        if (refreshed) setStatus(msg + ' · detail refreshed', warnings.length ? 'err' : 'ok');
       });
     }
 
@@ -2937,7 +3031,7 @@ javascript:(async()=>{
       setTimeout(async () => {
         const refreshed = await pdfRefresh;
         const ok = clickRowPdfButton(rowId);
-        if (ok) setStatus(msg + (changes.length && !refreshed ? ' · using current edits' : '') + ' · PDF ✓', 'ok');
+        if (ok) setStatus(msg + (changes.length && !refreshed ? ' · using current edits' : '') + ' · PDF generated', 'ok');
         else    setStatus(msg + ' · PDF failed — click manually', 'warn');
       }, 2000);
     }
