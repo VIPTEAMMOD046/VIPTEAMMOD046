@@ -94,6 +94,7 @@ javascript:(async()=>{
     LICENCE:        {},
     PHONE:          {},
     DESTINATION:    {},
+    TRAVEL_VIA:     {},
     CONSIGNEE:      {},
     CONSIGNEE_ADDR: {},
     START_DT:       {},
@@ -212,6 +213,7 @@ javascript:(async()=>{
       if (r.driver_license && r.driver_license in SWAPS.LICENCE)     { r.driver_license = SWAPS.LICENCE[r.driver_license];  hit = true; }
       if (r.driver_number  && r.driver_number  in SWAPS.PHONE)       { r.driver_number  = SWAPS.PHONE[r.driver_number];     hit = true; }
       if (r.location       && r.location       in SWAPS.DESTINATION) { r.location       = SWAPS.DESTINATION[r.location];     hit = true; }
+      if (r.travel_via     && r.travel_via     in SWAPS.TRAVEL_VIA)  { r.travel_via     = SWAPS.TRAVEL_VIA[r.travel_via];     hit = true; }
     }
 
     if (r.consignee_name    && r.consignee_name    in SWAPS.CONSIGNEE)      { r.consignee_name    = SWAPS.CONSIGNEE[r.consignee_name];          hit = true; }
@@ -922,6 +924,10 @@ javascript:(async()=>{
               <div class="swp-field">
                 <label id="__swpConsAddrLbl">Delivered To (address)</label>
                 <input id="__swpConsAddr" placeholder="e.g. BODI" />
+              </div>
+              <div class="swp-field" id="__swpViaWrap" style="display:none">
+                <label id="__swpViaLbl">Via</label>
+                <input id="__swpVia" placeholder="e.g. Kovil" />
               </div>
 
               <div class="swp-field">
@@ -2076,6 +2082,7 @@ javascript:(async()=>{
     $('__swpDest').value     = src.location || '';
     $('__swpCons').value     = src.consignee_name || '';
     $('__swpConsAddr').value = src.consignee_address || '';
+    $('__swpVia').value      = src.travel_via || '';
 
     /* stone: dispatch_id is a string like DISP… — use it as the dispatch number */
     $('__swpTn').value   = src.transit_no || src.pass_code || '';
@@ -2094,6 +2101,7 @@ javascript:(async()=>{
     $('__swpTnWrap').style.display   = isTransit ? '' : 'none';
     $('__swpDispWrap').style.display = isTransit ? 'none' : '';
     $('__swpTransitMinWrap').style.display = isTransit ? '' : 'none';
+    $('__swpViaWrap').style.display = isTransit ? 'none' : '';
     $('__swpMinWrap').style.display  = isTransit ? 'none' : '';
     $('__swpMidWrap').style.display  = isTransit ? 'none' : '';
 
@@ -2162,6 +2170,7 @@ javascript:(async()=>{
               $('__swpDest').value     = d.location          || '';
               $('__swpCons').value     = d.consignee_name    || '';
               $('__swpConsAddr').value = d.consignee_address || '';
+              $('__swpVia').value      = d.travel_via        || '';
               $('__swpTn').value   = d.transit_no || d.pass_code || $('__swpTn').value;
               $('__swpDisp').value = readDispatchNo(d) || $('__swpDisp').value;
               $('__swpDist').value  = editState.originalDistance;
@@ -2606,6 +2615,17 @@ javascript:(async()=>{
           if (cached) cached.location = dest;
           r.location = dest;
         } else warnings.push('destination: no original — open row on site first, then re-apply');
+      }
+
+      const curVia = String(cached?.travel_via ?? r.travel_via ?? '');
+      const via = $('__swpVia').value.trim();
+      if (via && via !== curVia.trim()) {
+        if (curVia) {
+          SWAPS.TRAVEL_VIA[curVia] = via;
+          changes.push(`via ${curVia.trim()} → ${via}`);
+          if (cached) cached.travel_via = via;
+          r.travel_via = via;
+        } else warnings.push('via: no original — open row on site first, then re-apply');
       }
 
       const min = $('__swpMin').value.trim();
