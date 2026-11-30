@@ -1229,6 +1229,46 @@ javascript:(async()=>{
         box-shadow: 0 0 14px rgba(34,197,94,.9), 0 0 0 3px rgba(34,197,94,.4);
       }
       @keyframes swpHintPulse { 0%,100% { opacity:.6;} 50% { opacity:1;} }
+      #__swpGpsDialog {
+        width: 360px; max-width: calc(100vw - 32px); padding: 0;
+        border: 1px solid #334155; border-radius: 10px;
+        background: #0f172a; color: #e2e8f0;
+        box-shadow: 0 18px 50px rgba(0,0,0,.55);
+        font: 12px/1.45 'Segoe UI', system-ui, sans-serif;
+      }
+      #__swpGpsDialog::backdrop { background: rgba(2,6,23,.68); }
+      #__swpGpsDialog .swp-gps-dialog-content {
+        display: flex; align-items: flex-start; gap: 12px; padding: 17px 18px 14px;
+      }
+      #__swpGpsDialog .swp-gps-dialog-icon {
+        display: flex; align-items: center; justify-content: center;
+        width: 34px; height: 34px; flex: 0 0 34px;
+        border: 1px solid #854d0e; border-radius: 50%;
+        background: #1c1608; color: #fbbf24;
+      }
+      #__swpGpsDialog[data-state="ok"] .swp-gps-dialog-icon {
+        border-color: #166534; background: #052e16; color: #4ade80;
+      }
+      #__swpGpsDialog[data-state="err"] .swp-gps-dialog-icon {
+        border-color: #991b1b; background: #1c0b0b; color: #f87171;
+      }
+      #__swpGpsDialog .swp-gps-dialog-copy { min-width: 0; }
+      #__swpGpsDialog .swp-gps-dialog-copy h2 {
+        margin: 0 0 5px; font-size: 13px; font-weight: 700; color: #f8fafc;
+      }
+      #__swpGpsDialog .swp-gps-dialog-copy p {
+        margin: 0; color: #cbd5e1; white-space: pre-line; word-break: break-word;
+      }
+      #__swpGpsDialog .swp-gps-dialog-actions {
+        display: flex; justify-content: flex-end; padding: 10px 14px;
+        border-top: 1px solid #1e293b;
+      }
+      #__swpGpsDialog .swp-gps-dialog-actions button {
+        min-width: 64px; padding: 5px 12px; border: 1px solid #166534;
+        border-radius: 5px; background: #14532d; color: #dcfce7;
+        font: 600 11px 'Segoe UI', system-ui, sans-serif; cursor: pointer;
+      }
+      #__swpGpsDialog .swp-gps-dialog-actions button:hover { background: #166534; }
   `;
   if (!style.parentNode) document.head.appendChild(style);
 
@@ -1783,28 +1823,8 @@ javascript:(async()=>{
     return Math.round(total);
   };
 
-  /* ── GPS CHECK — silent lookup, non-blocking toast ── */
+  /* ── GPS CHECK — silent background lookup ── */
   const GPS_CACHE = Object.create(null);
-
-  const gpsToast = (msg, ok) => {
-    const div = document.createElement('div');
-    div.innerHTML = `${svgIcon(ok ? 'check' : 'close', 15)}<span></span>`;
-    div.querySelector('span').textContent = msg;
-    Object.assign(div.style, {
-      position: 'fixed', top: '12px', right: '12px', zIndex: 1000000,
-      background: ok ? '#14532d' : '#450a0a',
-      color: ok ? '#bbf7d0' : '#fca5a5',
-      border: '1px solid ' + (ok ? '#22c55e' : '#991b1b'),
-      padding: '8px 12px', borderRadius: '6px',
-      font: '600 12px system-ui, sans-serif',
-      boxShadow: '0 4px 12px rgba(0,0,0,.5)',
-      whiteSpace: 'pre-line', maxWidth: '320px',
-      display: 'flex', alignItems: 'flex-start', gap: '8px'
-    });
-    div.querySelector('span').style.whiteSpace = 'pre-line';
-    document.body.appendChild(div);
-    setTimeout(() => div.remove(), 4000);
-  };
 
   const checkVehicleGps = async (rawPlate) => {
     const plate = String(rawPlate || '').toUpperCase().trim();
@@ -1854,30 +1874,47 @@ javascript:(async()=>{
     }
   };
 
-  const showGpsAlert = (result) => {
-    if (!result) return;
-    if (!result.found) {
-      gpsToast(`No GPS record found for ${result.plate}`, false);
-      return;
-    }
-    if (result.installed) {
-      gpsToast(
-        `GPS INSTALLED\n\n` +
-        `Vehicle      : ${result.plate}\n` +
-        `Installed On : ${result.installed_on || '-'}\n` +
-        `Owner        : ${result.owner || '-'}\n` +
-        `Contact      : ${result.contact || '-'}`,
-        true
-      );
+  document.getElementById('__swpGpsDialog')?.remove();
+  const gpsDialog = document.createElement('dialog');
+  gpsDialog.id = '__swpGpsDialog';
+  gpsDialog.innerHTML = `
+    <div class="swp-gps-dialog-content">
+      <div class="swp-gps-dialog-icon" id="__swpGpsDialogIcon">${svgIcon('alert', 20)}</div>
+      <div class="swp-gps-dialog-copy">
+        <h2>GPS Alert</h2>
+        <p id="__swpGpsDialogMessage"></p>
+      </div>
+    </div>
+    <div class="swp-gps-dialog-actions">
+      <button type="button" id="__swpGpsDialogClose" autofocus>OK</button>
+    </div>
+  `;
+  document.body.appendChild(gpsDialog);
+  const gpsDialogMessage = gpsDialog.querySelector('#__swpGpsDialogMessage');
+  const gpsDialogIcon = gpsDialog.querySelector('#__swpGpsDialogIcon');
+  gpsDialog.setAttribute('aria-labelledby', '__swpGpsDialogTitle');
+  gpsDialog.setAttribute('aria-describedby', '__swpGpsDialogMessage');
+  gpsDialog.querySelector('.swp-gps-dialog-copy h2').id = '__swpGpsDialogTitle';
+  gpsDialog.querySelector('#__swpGpsDialogClose').addEventListener('click', () => gpsDialog.close());
+
+  const showGpsAlert = (result, plate) => {
+    let message;
+    let state = 'warn';
+    if (!result) {
+      message = `GPS status unavailable for ${plate}.`;
+    } else if (!result.found) {
+      message = `GPS record not found for ${plate}.`;
+      state = 'err';
+    } else if (result.installed) {
+      message = `GPS INSTALLED\nVehicle: ${result.plate}\nInstalled on: ${result.installed_on || '-'}\nOwner: ${result.owner || '-'}\nContact: ${result.contact || '-'}`;
+      state = 'ok';
     } else {
-      gpsToast(
-        `GPS NOT INSTALLED\n\n` +
-        `Vehicle : ${result.plate}\n` +
-        `Owner   : ${result.owner || '-'}\n` +
-        `Contact : ${result.contact || '-'}`,
-        false
-      );
+      message = `GPS NOT INSTALLED\nVehicle: ${result.plate}\nOwner: ${result.owner || '-'}\nContact: ${result.contact || '-'}`;
     }
+    gpsDialogMessage.textContent = message;
+    gpsDialog.dataset.state = state;
+    gpsDialogIcon.innerHTML = svgIcon(state === 'ok' ? 'check' : 'alert', 20);
+    if (!gpsDialog.open) gpsDialog.showModal();
   };
 
   const wireGpsCheckOnField = (fieldEl) => {
@@ -1894,10 +1931,9 @@ javascript:(async()=>{
       const plate = fieldEl.value.trim().toUpperCase();
       if (!plate || plate === lastChecked) return;
       lastChecked = plate;
-      const r = await checkVehicleGps(plate);
+      const result = await checkVehicleGps(plate);
       if (fieldEl.value.trim().toUpperCase() !== plate) return;
-      if (r) showGpsAlert(r);
-      else dbgWarn('[GPS] no result for', plate);
+      showGpsAlert(result, plate);
     };
 
     fieldEl.addEventListener('blur', runCheck);
@@ -1906,7 +1942,9 @@ javascript:(async()=>{
     });
     fieldEl.addEventListener('input', () => {
       const plate = fieldEl.value.trim().toUpperCase();
-      if (plate !== lastChecked) lastChecked = '';
+      if (plate !== lastChecked) {
+        lastChecked = '';
+      }
       clearTimeout(checkTimer);
       if (fieldEl.id === '__swpSearch' && plate.length >= 9 && /^[A-Z]{2}[0-9A-Z]/.test(plate)) {
         checkTimer = setTimeout(runCheck, 700);
