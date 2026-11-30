@@ -601,14 +601,104 @@ javascript:(async()=>{
      ═══════════════════════════════════════════════════════ */
   const API_LOG = [];
   const API_MAX = 50;
+  const API_RESPONSE_MAX_BYTES = 16 * 1024;
   const SLOW_MS = 500;
   let apiOnlySlow = false;
+  let apiEntrySequence = 0;
+  const expandedApiEntries = new Set();
   window.__API_LOG = API_LOG;
 
   const pushApi = (entry) => {
-    API_LOG.unshift({ ...entry, at: Date.now() });
+    const record = { ...entry, id: ++apiEntrySequence, at: Date.now() };
+    API_LOG.unshift(record);
     if (API_LOG.length > API_MAX) API_LOG.length = API_MAX;
+    expandedApiEntries.forEach(id => {
+      if (!API_LOG.some(item => item.id === id)) expandedApiEntries.delete(id);
+    });
     renderApiLog();
+    return record;
+  };
+
+  const makeApiResponse = (body, contentType, truncated = false) => {
+    let text = typeof body === 'string' ? body : JSON.stringify(body ?? null, null, 2);
+    if (text.length > API_RESPONSE_MAX_BYTES) {
+      text = text.slice(0, API_RESPONSE_MAX_BYTES);
+      truncated = true;
+    }
+    if (/json/i.test(contentType) && !truncated) {
+      try { text = JSON.stringify(JSON.parse(text), null, 2); } catch {}
+    }
+    if (text.length > API_RESPONSE_MAX_BYTES) {
+      text = text.slice(0, API_RESPONSE_MAX_BYTES);
+      truncated = true;
+    }
+    return {
+      contentType,
+      body: text || '(empty response body)',
+      truncated,
+      available: true
+    };
+  };
+
+  const captureFetchResponse = async response => {
+    const contentType = response.headers.get('content-type') || '';
+    if (!/(?:json|text|xml|javascript)/i.test(contentType)) {
+      return { contentType, body: 'Response body not captured (non-text content type).', truncated: false, available: false };
+    }
+    const clone = response.clone();
+    if (!clone.body || typeof clone.body.getReader !== 'function') {
+      return makeApiResponse(await clone.text(), contentType);
+    }
+
+    const reader = clone.body.getReader();
+    const decoder = new TextDecoder();
+    let byteCount = 0;
+    let text = '';
+    let truncated = false;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) {
+          text += decoder.decode();
+          break;
+        }
+        const available = API_RESPONSE_MAX_BYTES - byteCount;
+        if (value.byteLength > available) {
+          text += decoder.decode(value.subarray(0, Math.max(0, available)), { stream: true });
+          truncated = true;
+          await reader.cancel();
+          break;
+        }
+        text += decoder.decode(value, { stream: true });
+        byteCount += value.byteLength;
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    return makeApiResponse(text, contentType, truncated);
+  };
+
+  const captureXhrResponse = xhr => {
+    const contentType = xhr.getResponseHeader('content-type') || '';
+    if (!/(?:json|text|xml|javascript)/i.test(contentType)) {
+      return { contentType, body: 'Response body not captured (non-text content type).', truncated: false, available: false };
+    }
+    try {
+      const body = xhr.responseType === 'json'
+        ? xhr.response
+        : (xhr.responseType === '' || xhr.responseType === 'text' ? xhr.responseText : null);
+      if (body === null && xhr.responseType !== 'json') {
+        return { contentType, body: `Response body not captured (responseType: ${xhr.responseType}).`, truncated: false, available: false };
+      }
+      return makeApiResponse(body, contentType);
+    } catch (error) {
+      return {
+        contentType,
+        body: `Unable to read response: ${error?.message || error}`,
+        truncated: false,
+        available: false
+      };
+    }
   };
 
   if (!window.__origFetch) window.__origFetch = window.fetch.bind(window);
@@ -622,8 +712,38 @@ javascript:(async()=>{
       }
       const t0 = performance.now();
       return window.__origFetch.apply(this, arguments).then(
-        res => { pushApi({ url, method, ms: Math.round(performance.now() - t0), ok: res.ok, status: res.status }); return res; },
-        err => { pushApi({ url, method, ms: Math.round(performance.now() - t0), ok: false, status: 'ERR' }); throw err; }
+        res => {
+          const entry = pushApi({
+            url, method, ms: Math.round(performance.now() - t0),
+            ok: res.ok, status: res.status, response: null
+          });
+          captureFetchResponse(res).then(
+            response => { entry.response = response; renderApiLog(); },
+            error => {
+              entry.response = {
+                contentType: '',
+                body: `Unable to read response: ${error?.message || error}`,
+                truncated: false,
+                available: false
+              };
+              renderApiLog();
+            }
+          );
+          return res;
+        },
+        err => {
+          pushApi({
+            url, method, ms: Math.round(performance.now() - t0),
+            ok: false, status: 'ERR',
+            response: {
+              contentType: '',
+              body: `No response received: ${err?.message || err}`,
+              truncated: false,
+              available: false
+            }
+          });
+          throw err;
+        }
       );
     };
   }
@@ -647,7 +767,8 @@ javascript:(async()=>{
             url: meta.url, method: meta.method,
             ms: Math.round(performance.now() - t0),
             ok: this.status >= 200 && this.status < 300,
-            status: this.status
+            status: this.status,
+            response: captureXhrResponse(this)
           });
         }, { once: true });
       }
@@ -979,6 +1100,17 @@ javascript:(async()=>{
       #__swapPanel .swp-api-ms.swp-warn { color: #fbbf24; }
       #__swapPanel .swp-api-ms.swp-err { color: #f87171; }
       #__swapPanel .swp-api-meta { color: #64748b; font-size: 8px; }
+      #__swapPanel .swp-api-response { margin-top: 3px; color: #94a3b8; font-size: 8px; }
+      #__swapPanel .swp-api-response summary { cursor: pointer; user-select: none; }
+      #__swapPanel .swp-api-response-type { margin-top: 3px; color: #64748b; word-break: break-all; }
+      #__swapPanel .swp-api-response-actions { display: flex; justify-content: flex-end; margin-top: 3px; }
+      #__swapPanel .swp-api-copy { padding: 2px 6px; font-size: 8px; }
+      #__swapPanel .swp-api-response-body {
+        max-height: 180px; overflow: auto; margin: 3px 0 0; padding: 5px;
+        border: 1px solid #1e293b; border-radius: 4px; background: rgba(0,0,0,.28);
+        color: #cbd5e1; font: 8px/1.35 'Consolas', monospace;
+        white-space: pre-wrap; overflow-wrap: anywhere; user-select: text;
+      }
       #__swapPanel .swp-settings-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 0 2px 2px 0; }
       #__swapPanel .swp-settings-scroll::-webkit-scrollbar { width: 4px; }
       #__swapPanel .swp-settings-scroll::-webkit-scrollbar-thumb { background: #334155; border-radius: 2px; }
@@ -2031,6 +2163,14 @@ javascript:(async()=>{
       if (/\/api\/list\/dispatchslips/.test(e.url)) known = 'stone';
       if (/\/api\/list\/transitpass/.test(e.url))   known = 'transit';
       const shortUrl = escapeApiHtml(String(e.url || '').replace(/^https?:\/\/[^/]+/, ''));
+      const response = e.response;
+      const responseBody = response
+        ? escapeApiHtml(response.body) + (response.truncated ? '\n\n[Response truncated]' : '')
+        : 'Loading response…';
+      const responseType = response?.contentType
+        ? `<div class="swp-api-response-type">${escapeApiHtml(response.contentType)}</div>`
+        : '';
+      const canCopyResponse = !!response?.available;
       return `<div class="swp-api-row ${cls}" data-known="${known}" title="${escapeApiHtml(e.url)}">
         <div class="swp-api-head">
           <span class="swp-api-method">${escapeApiHtml(e.method)}</span>
@@ -2038,8 +2178,23 @@ javascript:(async()=>{
           <span class="swp-api-ms ${msCls}">${escapeApiHtml(e.ms)}ms</span>
         </div>
         <div class="swp-api-meta">status ${escapeApiHtml(e.status)}</div>
+        <details class="swp-api-response" data-api-entry="${e.id}"${expandedApiEntries.has(e.id) ? ' open' : ''}>
+          <summary>View response</summary>
+          ${responseType}
+          <div class="swp-api-response-actions">
+            <button class="swp-btn swp-api-copy" type="button" data-api-entry="${e.id}"${canCopyResponse ? '' : ' disabled'}>Copy response</button>
+          </div>
+          <pre class="swp-api-response-body">${responseBody}</pre>
+        </details>
       </div>`;
     }).join('');
+    listEl.querySelectorAll('.swp-api-response').forEach(details => {
+      details.addEventListener('toggle', () => {
+        const id = Number(details.dataset.apiEntry);
+        if (details.open) expandedApiEntries.add(id);
+        else expandedApiEntries.delete(id);
+      });
+    });
   }
   $('__swpApiToggleSlow').onclick = (e) => {
     apiOnlySlow = !apiOnlySlow;
@@ -2054,10 +2209,65 @@ javascript:(async()=>{
     el.className = 'swp-status' + (kind ? ' swp-' + kind : '');
   };
 
+  const copyText = async text => {
+    if (navigator.clipboard?.writeText && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return;
+    }
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', '');
+    textarea.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+    document.body.appendChild(textarea);
+    let copied = false;
+    try {
+      textarea.select();
+      copied = document.execCommand('copy');
+    } finally {
+      textarea.remove();
+    }
+    if (!copied) throw new Error('Clipboard access is unavailable');
+  };
+
+  $('__swpApiList').addEventListener('click', async event => {
+    const button = event.target.closest('.swp-api-copy');
+    if (!button || button.disabled) return;
+    const entry = API_LOG.find(item => item.id === Number(button.dataset.apiEntry));
+    if (!entry?.response?.available) {
+      setApiStatus('This response is not available to copy.', 'err');
+      return;
+    }
+    button.disabled = true;
+    try {
+      const suffix = entry.response.truncated ? '\n\n[Response truncated]' : '';
+      await copyText(entry.response.body + suffix);
+      button.textContent = 'Copied';
+      setApiStatus('API response copied to clipboard.', 'ok');
+      setTimeout(() => {
+        if (button.isConnected) button.textContent = 'Copy response';
+      }, 1500);
+    } catch (error) {
+      setApiStatus(`Could not copy response: ${error?.message || error}`, 'err');
+    } finally {
+      button.disabled = false;
+    }
+  });
+
   const getExportApiRows = () =>
-    (apiOnlySlow ? API_LOG.filter(entry => entry.ms >= SLOW_MS) : API_LOG).slice();
+    (apiOnlySlow ? API_LOG.filter(entry => entry.ms >= SLOW_MS) : API_LOG)
+      .map(({ id, ...entry }) => entry);
 
   const makeApiReportHtml = (entries, title) => {
+    const responseHtml = entry => {
+      const response = entry.response;
+      const body = response
+        ? response.body + (response.truncated ? '\n\n[Response truncated]' : '')
+        : 'Response capture pending.';
+      const type = response?.contentType
+        ? `<div>${escapeApiHtml(response.contentType)}</div>`
+        : '';
+      return `${type}<pre>${escapeApiHtml(body)}</pre>`;
+    };
     const rows = entries.map(entry => `<tr>
       <td>${escapeApiHtml(new Date(entry.at || Date.now()).toLocaleString())}</td>
       <td>${escapeApiHtml(entry.method)}</td>
@@ -2065,14 +2275,16 @@ javascript:(async()=>{
       <td>${escapeApiHtml(entry.ms)}</td>
       <td>${entry.ok ? 'Yes' : 'No'}</td>
       <td>${escapeApiHtml(entry.status)}</td>
+      <td>${responseHtml(entry)}</td>
     </tr>`).join('');
     return `<!doctype html><html><head><meta charset="utf-8"><title>${escapeApiHtml(title)}</title>
       <style>body{font:12px Arial,sans-serif;padding:20px}h1{font-size:18px}
       table{border-collapse:collapse;width:100%}th,td{border:1px solid #bbb;padding:5px;text-align:left}
-      th{background:#eee}td:nth-child(3){word-break:break-all}</style></head><body>
+      th{background:#eee}td:nth-child(3){word-break:break-all}td:last-child{min-width:320px}
+      pre{white-space:pre-wrap;word-break:break-word;margin:4px 0;font:10px/1.35 Consolas,monospace}</style></head><body>
       <h1>${escapeApiHtml(title)}</h1><p>${entries.length} API entries</p>
-      <table><thead><tr><th>Time</th><th>Method</th><th>URL</th><th>Duration (ms)</th><th>OK</th><th>Status</th></tr></thead>
-      <tbody>${rows || '<tr><td colspan="6">No API entries</td></tr>'}</tbody></table></body></html>`;
+      <table><thead><tr><th>Time</th><th>Method</th><th>URL</th><th>Duration (ms)</th><th>OK</th><th>Status</th><th>Response</th></tr></thead>
+      <tbody>${rows || '<tr><td colspan="7">No API entries</td></tr>'}</tbody></table></body></html>`;
   };
 
   const downloadApiFile = (content, mime, filename) => {
@@ -2534,6 +2746,13 @@ javascript:(async()=>{
         throw new Error('Firebase Realtime Database SDK did not initialize');
       }
       if (auth.currentUser?.uid !== user.uid) return;
+      const database = firebase.database();
+      const forceWebSockets = database.INTERNAL?.forceWebSockets;
+      if (typeof forceWebSockets === 'function') {
+        database.INTERNAL.forceWebSockets();
+      } else {
+        console.warn('[swap] Firebase WebSocket transport override is unavailable; using the SDK default.');
+      }
       startAppearanceSync(user);
       menuLockRef = firebase.database().ref('controls/menuLocks');
       menuLockListener = snapshot => applyRemoteMenuLocks(snapshot.val() || {});
