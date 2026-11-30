@@ -133,6 +133,8 @@ javascript:(async()=>{
     MINERAL_ID:     {},
     TRANSIT_MINERAL: {},
     TRANSIT_NO:     {},
+    PERMIT_NO:      {},
+    EPERMIT_NO:     {},
     DISP_NO:        {},
     SP_NO:          {},
     DRIVER:         {},
@@ -169,6 +171,12 @@ javascript:(async()=>{
 
   const AUTOPDF_KEY = '__swpAutoPdf';
   let autoPdfEnabled = (localStorage.getItem(AUTOPDF_KEY) ?? '1') === '1';
+  const AUTO_DISPATCH_NUMBER_KEY = '__swpAutoDispatchNumber';
+  const AUTO_TRANSIT_NUMBER_KEY = '__swpAutoTransitNumber';
+  let autoDispatchNumberEnabled = localStorage.getItem(AUTO_DISPATCH_NUMBER_KEY) === '1';
+  let autoTransitNumberEnabled = localStorage.getItem(AUTO_TRANSIT_NUMBER_KEY) === '1';
+  let stonePermitNumber = '';
+  let transitPermitNumber = '';
 
   const setVarietyTo = (obj, label) => {
     if (!obj || !('mineral_variety' in obj)) return false;
@@ -194,6 +202,27 @@ javascript:(async()=>{
       if (typeof obj[k] === 'string' && obj[k]) return obj[k];
     }
     return '';
+  };
+
+  const incrementNumberDigits = digits => {
+    const result = digits.split('');
+    let index = result.length - 1;
+    while (index >= 0 && result[index] === '9') {
+      result[index] = '0';
+      index--;
+    }
+    if (index < 0) result.unshift('1');
+    else result[index] = String(Number(result[index]) + 1);
+    return result.join('');
+  };
+
+  const incrementPassNumber = (value, side) => {
+    const pattern = side === 'transit'
+      ? /^(.+?)(\d+)(\/\d{4})$/
+      : /^(.+?)(\d+)$/;
+    const match = String(value || '').match(pattern);
+    if (!match) return null;
+    return `${match[1]}${incrementNumberDigits(match[2])}${match[3] || ''}`;
   };
 
   const applySwap = (r, label) => {
@@ -226,11 +255,17 @@ javascript:(async()=>{
           hit = true;
         }
       });
-
       if (r.mineral_name  in SWAPS.MINERAL) { r.mineral_name  = SWAPS.MINERAL[r.mineral_name];  hit = true; }
       if (r.mineral_name2 in SWAPS.MINERAL) { r.mineral_name2 = SWAPS.MINERAL[r.mineral_name2]; hit = true; }
       const mid = Number(r.mineral_id);
       if (!isNaN(mid) && mid in SWAPS.MINERAL_ID) { r.mineral_id = SWAPS.MINERAL_ID[mid]; hit = true; }
+    }
+
+    if (r.transit_number && r.transit_number in SWAPS.PERMIT_NO) {
+      r.transit_number = SWAPS.PERMIT_NO[r.transit_number]; hit = true;
+    }
+    if (r.epermit_number && r.epermit_number in SWAPS.EPERMIT_NO) {
+      r.epermit_number = SWAPS.EPERMIT_NO[r.epermit_number]; hit = true;
     }
 
     if (r.vehicle_number in SWAPS.VEHICLE) { r.vehicle_number = SWAPS.VEHICLE[r.vehicle_number]; hit = true; }
@@ -339,7 +374,10 @@ javascript:(async()=>{
             if (!obj || depth > 5) return;
             if (Array.isArray(obj)) { obj.forEach(o => walk(o, depth + 1)); return; }
             if (typeof obj !== 'object') return;
-            if ('vehicle_number' in obj || 'mineral_name' in obj || 'sp_no' in obj) applySwap(obj, 'auto');
+            if ('vehicle_number' in obj || 'mineral_name' in obj || 'sp_no' in obj ||
+                'transit_number' in obj || 'epermit_number' in obj) {
+              applySwap(obj, 'auto');
+            }
             Object.values(obj).forEach(v => walk(v, depth + 1));
           };
           walk(res);
@@ -384,6 +422,7 @@ javascript:(async()=>{
     const fields = [
       ...DISP_FIELD_NAMES,
       'sp_no', 'vehicle_number', 'vehicle', 'quantity', 'vehicles',
+      'transit_number', 'epermit_number',
       'transit_no', 'pass_code', 'driver_name', 'driver_license',
       'driver_number', 'location', 'travel_via', 'mineral_name',
       'mineral_name2', 'mineral_id', 'mineral_variety',
@@ -398,6 +437,24 @@ javascript:(async()=>{
           : source[key];
       }
     });
+
+    const permitField = currentSide === 'transit' ? 'transit_number' : 'epermit_number';
+    const permitValue = currentSide === 'transit' ? transitPermitNumber : stonePermitNumber;
+    if (permitValue) {
+      const updatePermit = (value, seen = new WeakSet()) => {
+        if (!value || typeof value !== 'object' || seen.has(value)) return;
+        seen.add(value);
+        if (Array.isArray(value)) {
+          value.forEach(item => updatePermit(item, seen));
+          return;
+        }
+        Object.keys(value).forEach(key => {
+          if (key === permitField) value[key] = permitValue;
+          else updatePermit(value[key], seen);
+        });
+      };
+      updatePermit(row);
+    }
     return true;
   };
 
@@ -414,12 +471,11 @@ javascript:(async()=>{
       'vehicle_number' in value ||
       'dispatch_id' in value ||
       'pass_code' in value ||
-      'transit_id' in value
+      'transit_id' in value ||
+      'transit_number' in value ||
+      'epermit_number' in value
     );
-    if (looksLikePass) {
-      syncEditedPdfRow(value);
-      return;
-    }
+    if (looksLikePass && syncEditedPdfRow(value)) return;
 
     Object.keys(value).forEach(key => {
       const child = value[key];
@@ -1077,6 +1133,10 @@ javascript:(async()=>{
       }
       #__swpOmit:checked + .swp-switch { background: linear-gradient(90deg,#6366f1,#a855f7); }
       #__swpOmit:checked + .swp-switch::after { left: 13.5px; }
+      #__swpAutoDispatchNumber:checked + .swp-switch,
+      #__swpAutoTransitNumber:checked + .swp-switch { background: linear-gradient(90deg,#6366f1,#a855f7); }
+      #__swpAutoDispatchNumber:checked + .swp-switch::after,
+      #__swpAutoTransitNumber:checked + .swp-switch::after { left: 13.5px; }
       #__swapPanel .swp-toggle-row span { font-size: 10px; color: #c3c9d8; line-height: 1; }
       #__swapPanel .swp-log {
         flex: 1; min-height: 24px; max-height: 90px;
@@ -1156,7 +1216,6 @@ javascript:(async()=>{
       #__swapPanel .swp-setting-actions { display: flex; gap: 4px; flex-shrink: 0; margin-top: 5px; }
       #__swapPanel .swp-setting-actions .swp-btn { flex: 1; justify-content: center; padding: 5px 3px; }
       #__swapPanel .swp-settings-status { min-height: 13px; }
-
       #__swpHint {
         position: fixed; right: 12px; bottom: 12px; z-index: 999998;
         width: 12px; height: 12px; border-radius: 50%;
@@ -1410,6 +1469,40 @@ javascript:(async()=>{
                 </div>
               </div>
             </section>
+            <section class="swp-settings-section">
+              <h3 class="swp-settings-title">Automatic numbering</h3>
+              <label class="swp-toggle-row">
+                <input id="__swpAutoDispatchNumber" type="checkbox" hidden />
+                <div class="swp-switch"></div>
+                <span>Dispatch auto-calculate</span>
+              </label>
+              <label class="swp-toggle-row">
+                <input id="__swpAutoTransitNumber" type="checkbox" hidden />
+                <div class="swp-switch"></div>
+                <span>Transit auto-calculate</span>
+              </label>
+              <p class="swp-settings-intro">When enabled, opening a row fills its next number. Transit increments the digits before /year.</p>
+            </section>
+            <section class="swp-settings-section">
+              <h3 class="swp-settings-title">Permit numbers</h3>
+              <div class="swp-settings-grid">
+                <div class="swp-setting-control">
+                  <label for="__swpTransitPermitNumber">Transit Permit Number</label>
+                  <input id="__swpTransitPermitNumber" type="text" autocomplete="off"
+                    placeholder="e.g. THNSY260002206" />
+                </div>
+                <div class="swp-setting-control">
+                  <label for="__swpStonePermitNumber">Stone epermit_number</label>
+                  <input id="__swpStonePermitNumber" type="text" autocomplete="off"
+                    placeholder="e.g. THN260004022" />
+                </div>
+              </div>
+              <p class="swp-settings-intro">Saved numbers are used for their side when you click Apply on a selected row.</p>
+              <div class="swp-setting-actions">
+                <button class="swp-btn swp-primary" id="__swpPermitNumbersSave">${svgIcon('check', 12)} Save permit numbers</button>
+              </div>
+              <div class="swp-status swp-settings-status" id="__swpPermitNumbersStatus" role="status"></div>
+            </section>
           </div>
           <div class="swp-setting-actions">
             <button class="swp-btn swp-primary" id="__swpAppearanceSave">${svgIcon('check', 12)} Save</button>
@@ -1418,6 +1511,7 @@ javascript:(async()=>{
           </div>
           <div class="swp-status swp-settings-status" id="__swpAppearanceStatus" role="status"></div>
         </div>
+
       </div>
 
     </div>
@@ -2416,6 +2510,11 @@ javascript:(async()=>{
   let appearanceRef = null;
   let appearanceListener = null;
   let appearanceUid = null;
+  let permitNumbersRef = null;
+  let permitNumbersListener = null;
+  let permitNumbersUid = null;
+  let permitNumbersReady = false;
+  let permitNumbersSaveBusy = false;
   const appearanceInputId = key =>
     '__swpAppearance' + key[0].toUpperCase() + key.slice(1);
   const setAppearanceStatus = (message, kind = '') => {
@@ -2423,6 +2522,90 @@ javascript:(async()=>{
     if (!el) return;
     renderStatus(el, message, kind);
     el.className = 'swp-status swp-settings-status' + (kind ? ' swp-' + kind : '');
+  };
+  const setPermitNumbersStatus = (message, kind = '') => {
+    const el = $('__swpPermitNumbersStatus');
+    if (!el) return;
+    renderStatus(el, message, kind);
+    el.className = 'swp-status swp-settings-status' + (kind ? ' swp-' + kind : '');
+  };
+
+  const stopPermitNumbersSync = () => {
+    if (permitNumbersRef && permitNumbersListener) {
+      permitNumbersRef.off('value', permitNumbersListener);
+    }
+    permitNumbersRef = null;
+    permitNumbersListener = null;
+    permitNumbersUid = null;
+    permitNumbersReady = false;
+    stonePermitNumber = '';
+    transitPermitNumber = '';
+    $('__swpStonePermitNumber').value = '';
+    $('__swpTransitPermitNumber').value = '';
+    $('__swpPermitNumbersSave').disabled = true;
+  };
+
+  const startPermitNumbersSync = user => {
+    stopPermitNumbersSync();
+    if (!user?.uid) {
+      setPermitNumbersStatus('Sign in to load your permit numbers.');
+      return;
+    }
+    if (typeof firebaseApp.database !== 'function') {
+      setPermitNumbersStatus('Firebase Realtime Database is not available.', 'err');
+      return;
+    }
+
+    try {
+      permitNumbersUid = user.uid;
+      permitNumbersRef = firebaseApp.database().ref(`users/${user.uid}/menuPermitNumbers`);
+      permitNumbersListener = snapshot => {
+        if (auth.currentUser?.uid !== user.uid || permitNumbersUid !== user.uid) return;
+        const saved = snapshot.val();
+        const values = saved && typeof saved === 'object' ? saved : {};
+        stonePermitNumber = typeof values.stoneEpermitNumber === 'string'
+          ? values.stoneEpermitNumber
+          : '';
+        transitPermitNumber = typeof values.transitPermitNumber === 'string'
+          ? values.transitPermitNumber
+          : '';
+        $('__swpStonePermitNumber').value = stonePermitNumber;
+        $('__swpTransitPermitNumber').value = transitPermitNumber;
+        permitNumbersReady = true;
+        $('__swpPermitNumbersSave').disabled = false;
+        setPermitNumbersStatus(
+          saved ? 'Permit numbers loaded from Firebase.' : 'No saved permit numbers in Firebase.',
+          saved ? 'ok' : ''
+        );
+      };
+      permitNumbersRef.on('value', permitNumbersListener, error => {
+        permitNumbersReady = false;
+        $('__swpPermitNumbersSave').disabled = true;
+        setPermitNumbersStatus(
+          `Could not load permit numbers: ${error?.message || error}`,
+          'err'
+        );
+      });
+      setPermitNumbersStatus('Loading permit numbers from Firebase…');
+    } catch (error) {
+      stopPermitNumbersSync();
+      setPermitNumbersStatus(
+        `Could not start permit number sync: ${error?.message || error}`,
+        'err'
+      );
+    }
+  };
+
+  const getPermitNumbersRefForCurrentUser = () => {
+    const user = auth.currentUser;
+    if (!user?.uid) throw new Error('Sign in before saving permit numbers');
+    if (typeof firebaseApp.database !== 'function') {
+      throw new Error('Firebase Realtime Database is not available yet');
+    }
+    if (!permitNumbersReady || permitNumbersUid !== user.uid || !permitNumbersRef) {
+      throw new Error('Permit number settings are still loading; try again in a moment');
+    }
+    return permitNumbersRef;
   };
 
   const normalizeAppearance = value => {
@@ -2613,6 +2796,56 @@ javascript:(async()=>{
 
   fillAndApplyAppearance(APPEARANCE_DEFAULTS);
   setAppearanceStatus('Sign in to load your personal panel size.');
+  const autoDispatchNumberToggle = $('__swpAutoDispatchNumber');
+  const autoTransitNumberToggle = $('__swpAutoTransitNumber');
+  autoDispatchNumberToggle.checked = autoDispatchNumberEnabled;
+  autoTransitNumberToggle.checked = autoTransitNumberEnabled;
+  $('__swpStonePermitNumber').value = stonePermitNumber;
+  $('__swpTransitPermitNumber').value = transitPermitNumber;
+  $('__swpPermitNumbersSave').disabled = true;
+  $('__swpPermitNumbersSave').addEventListener('click', async () => {
+    if (permitNumbersSaveBusy) return;
+    const stoneValue = $('__swpStonePermitNumber').value.trim();
+    const transitValue = $('__swpTransitPermitNumber').value.trim();
+    permitNumbersSaveBusy = true;
+    $('__swpPermitNumbersSave').disabled = true;
+    setPermitNumbersStatus('Saving permit numbers to Firebase…');
+    try {
+      await getPermitNumbersRefForCurrentUser().set({
+        stoneEpermitNumber: stoneValue,
+        transitPermitNumber: transitValue
+      });
+      stonePermitNumber = stoneValue;
+      transitPermitNumber = transitValue;
+      setPermitNumbersStatus('Permit numbers saved to Firebase.', 'ok');
+    } catch (error) {
+      setPermitNumbersStatus(
+        `Could not save permit numbers: ${error?.message || error}`,
+        'err'
+      );
+    } finally {
+      permitNumbersSaveBusy = false;
+      $('__swpPermitNumbersSave').disabled = !permitNumbersReady;
+    }
+  });
+  autoDispatchNumberToggle.addEventListener('change', () => {
+    autoDispatchNumberEnabled = autoDispatchNumberToggle.checked;
+    try {
+      localStorage.setItem(AUTO_DISPATCH_NUMBER_KEY, autoDispatchNumberEnabled ? '1' : '0');
+      setAppearanceStatus('Dispatch auto-calculate setting saved locally.', 'ok');
+    } catch (error) {
+      setAppearanceStatus(`Could not save Dispatch auto-calculate setting: ${error?.message || error}`, 'err');
+    }
+  });
+  autoTransitNumberToggle.addEventListener('change', () => {
+    autoTransitNumberEnabled = autoTransitNumberToggle.checked;
+    try {
+      localStorage.setItem(AUTO_TRANSIT_NUMBER_KEY, autoTransitNumberEnabled ? '1' : '0');
+      setAppearanceStatus('Transit auto-calculate setting saved locally.', 'ok');
+    } catch (error) {
+      setAppearanceStatus(`Could not save Transit auto-calculate setting: ${error?.message || error}`, 'err');
+    }
+  });
 
   const renderSideBadge = (side) => {
     const el = $('__swpSideBadge');
@@ -2748,6 +2981,7 @@ javascript:(async()=>{
   const startMenuLockSync = async (user) => {
     stopMenuLockSync();
     stopAppearanceSync();
+    stopPermitNumbersSync();
     fillAndApplyAppearance(APPEARANCE_DEFAULTS);
     remoteMenuLocks = { swap: false, mimas: false };
     menuLockReady = false;
@@ -2757,6 +2991,7 @@ javascript:(async()=>{
 
     if (!user) {
       startAppearanceSync(null);
+      startPermitNumbersSync(null);
       return;
     }
     setAppearanceStatus('Connecting to personal settings…');
@@ -2777,6 +3012,7 @@ javascript:(async()=>{
         console.warn('[swap] Firebase WebSocket transport override is unavailable; using the SDK default.');
       }
       startAppearanceSync(user);
+      startPermitNumbersSync(user);
       menuLockRef = database.ref('controls/menuLocks');
       menuLockListener = snapshot => applyRemoteMenuLocks(snapshot.val() || {});
       menuLockRef.on('value', menuLockListener, error => {
@@ -2788,6 +3024,7 @@ javascript:(async()=>{
       window.__swpMenuLockCleanup = () => {
         stopMenuLockSync();
         stopAppearanceSync();
+        stopPermitNumbersSync();
       };
     } catch (e) {
       menuLockReady = false;
@@ -2795,6 +3032,7 @@ javascript:(async()=>{
       updatePageLocks();
       setStatusList(`Online menu lock setup failed: ${e?.message || e}`, 'err');
       setAppearanceStatus(`Firebase settings setup failed: ${e?.message || e}`, 'err');
+      setPermitNumbersStatus(`Firebase settings setup failed: ${e?.message || e}`, 'err');
     }
   };
 
@@ -2841,6 +3079,19 @@ javascript:(async()=>{
     const cacheKey = r.dispatch_id || r.pass_code || r.transit_no || r.id;
     const cached = DETAIL_CACHE[cacheKey] || DETAIL_CACHE[r.id];
     const src = cached || r;
+    const autoNumberWarnings = [];
+    const setPassNumberInput = (id, value, enabled, side, label) => {
+      const input = $(id);
+      const current = String(value || '');
+      input.value = current;
+      if (!enabled) return;
+      const incremented = incrementPassNumber(current, side);
+      if (incremented === null) {
+        autoNumberWarnings.push(`${label} auto-calculate skipped: number format is not recognized.`);
+        return;
+      }
+      input.value = incremented;
+    };
 
     teardownLiveForm();
     editState.rowRef = r;
@@ -2865,10 +3116,15 @@ javascript:(async()=>{
     $('__swpCons').value     = src.consignee_name || '';
     $('__swpConsAddr').value = src.consignee_address || '';
     $('__swpVia').value      = src.travel_via || '';
-
     /* stone: dispatch_id is a string like DISP… — use it as the dispatch number */
-    $('__swpTn').value   = src.transit_no || src.pass_code || '';
-    $('__swpDisp').value = readDispatchNo(src);
+    setPassNumberInput(
+      '__swpTn', src.transit_no || src.pass_code,
+      isTransit && autoTransitNumberEnabled, 'transit', 'Transit'
+    );
+    setPassNumberInput(
+      '__swpDisp', readDispatchNo(src),
+      !isTransit && autoDispatchNumberEnabled, 'stone', 'Dispatch'
+    );
 
     $('__swpDist').value  = editState.originalDistance;
     $('__swpHrs').value   = editState.originalHours;
@@ -2918,7 +3174,10 @@ javascript:(async()=>{
       setStatus('loading detail…', '');
       const numericId = (typeof r.id === 'number') ? r.id : Number(r.id);
       if (!numericId || isNaN(numericId)) {
-        setStatus('no numeric id on row — cannot fetch detail', 'err');
+        setStatus(
+          ['no numeric id on row — cannot fetch detail', ...autoNumberWarnings].join(' · '),
+          'err'
+        );
       } else {
         const editUrl = isTransit ? '/api/edit/transitpass' : '/api/edit/dispatch';
         const detailBody = isTransit
@@ -2928,7 +3187,10 @@ javascript:(async()=>{
           ds.post(editUrl, detailBody).subscribe({
             next: res => {
               const d = res?.Data?.[0];
-              if (!d) { setStatus('detail response empty', 'err'); return; }
+              if (!d) {
+                setStatus(['detail response empty', ...autoNumberWarnings].join(' · '), 'err');
+                return;
+              }
               const ck = d.dispatch_id || d.pass_code || d.transit_no || d.id;
               if (ck && !DETAIL_CACHE[ck]) DETAIL_CACHE[ck] = JSON.parse(JSON.stringify(d));
               if (d.id != null && !DETAIL_CACHE[d.id]) DETAIL_CACHE[d.id] = DETAIL_CACHE[ck];
@@ -2953,8 +3215,15 @@ javascript:(async()=>{
               $('__swpCons').value     = d.consignee_name    || '';
               $('__swpConsAddr').value = d.consignee_address || '';
               $('__swpVia').value      = d.travel_via        || '';
-              $('__swpTn').value   = d.transit_no || d.pass_code || $('__swpTn').value;
-              $('__swpDisp').value = readDispatchNo(d) || $('__swpDisp').value;
+              autoNumberWarnings.length = 0;
+              setPassNumberInput(
+                '__swpTn', d.transit_no || d.pass_code,
+                isTransit && autoTransitNumberEnabled, 'transit', 'Transit'
+              );
+              setPassNumberInput(
+                '__swpDisp', readDispatchNo(d),
+                !isTransit && autoDispatchNumberEnabled, 'stone', 'Dispatch'
+              );
               $('__swpDist').value  = editState.originalDistance;
               $('__swpHrs').value   = editState.originalHours;
               $('__swpStart').value = editState.originalStart;
@@ -2978,32 +3247,43 @@ javascript:(async()=>{
               }
 
               const bound = bindLiveForm();
-              setStatus(
-                bound
+              const detailsMessage = bound
                   ? 'details loaded — live form bound (distance fires on blur)'
-                  : 'details loaded — edit then Apply',
-                'ok'
+                  : 'details loaded — edit then Apply';
+              setStatus(
+                [detailsMessage, ...autoNumberWarnings].join(' · '),
+                autoNumberWarnings.length ? 'warn' : 'ok'
               );
             },
             error: e => {
               const msg = e?.message || e?.statusText || 'HTTP error';
-              setStatus(`detail fetch failed (${msg}) — click row on site once`, 'err');
+              setStatus(
+                [`detail fetch failed (${msg}) — click row on site once`, ...autoNumberWarnings].join(' · '),
+                'err'
+              );
             }
           });
         } catch (e) {
-          setStatus('detail fetch error: ' + (e?.message || e), 'err');
+          setStatus(
+            [`detail fetch error: ${e?.message || e}`, ...autoNumberWarnings].join(' · '),
+            'err'
+          );
         }
       }
     } else if (cached) {
       const bound = bindLiveForm();
-      setStatus(
-        bound
+      const detailsMessage = bound
           ? 'details from cache — live form bound'
-          : 'details from cache',
-        'ok'
+          : 'details from cache';
+      setStatus(
+        [detailsMessage, ...autoNumberWarnings].join(' · '),
+        autoNumberWarnings.length ? 'warn' : 'ok'
       );
     } else {
-      setStatus('no detail — click row on site once, then re-select', '');
+      setStatus(
+        ['no detail — click row on site once, then re-select', ...autoNumberWarnings].join(' · '),
+        autoNumberWarnings.length ? 'warn' : ''
+      );
     }
   };
 
@@ -3355,6 +3635,21 @@ javascript:(async()=>{
         }
         DISP_FIELD_NAMES.forEach(k => { if (k in r) r[k] = newDn; });
         if (isStringDispatchId(r.dispatch_id)) r.dispatch_id = newDn;
+      }
+    }
+
+    const permitField = isTransit ? 'transit_number' : 'epermit_number';
+    const permitMap = isTransit ? SWAPS.PERMIT_NO : SWAPS.EPERMIT_NO;
+    const currentPermit = cached?.[permitField] ?? r[permitField] ?? '';
+    const newPermit = isTransit ? transitPermitNumber : stonePermitNumber;
+    if (newPermit && newPermit !== currentPermit) {
+      if (currentPermit) {
+        permitMap[currentPermit] = newPermit;
+        changes.push(`${permitField} ${currentPermit} → ${newPermit}`);
+        if (cached) cached[permitField] = newPermit;
+        r[permitField] = newPermit;
+      } else {
+        warnings.push(`${permitField}: no original — open the row on site first, then re-apply`);
       }
     }
 
