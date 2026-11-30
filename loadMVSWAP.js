@@ -22,15 +22,36 @@ javascript:(async()=>{
     });
   }
 
+  const existingSdkVersion = window.firebase?.SDK_VERSION;
+  const firebaseSdkVersion =
+    typeof existingSdkVersion === 'string' && /^\d+\.\d+\.\d+$/.test(existingSdkVersion)
+      ? existingSdkVersion
+      : '10.12.2';
+  const firebaseScriptUrl = file =>
+    `https://www.gstatic.com/firebasejs/${firebaseSdkVersion}/${file}-compat.js`;
+
   try {
-    await loadScript('https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js');
-    await loadScript('https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js');
+    if (!window.firebase || !Array.isArray(window.firebase.apps) ||
+        typeof window.firebase.initializeApp !== 'function') {
+      await loadScript(firebaseScriptUrl('firebase-app'));
+    }
+    if (typeof window.firebase?.auth !== 'function') {
+      await loadScript(firebaseScriptUrl('firebase-auth'));
+    }
+    if (!window.firebase || !Array.isArray(window.firebase.apps) ||
+        typeof window.firebase.initializeApp !== 'function' ||
+        typeof window.firebase.auth !== 'function') {
+      throw new Error('Firebase app/auth compat SDK did not initialize');
+    }
   } catch (e) {
     alert('Firebase SDK load failed (CSP?).');
     return;
   }
-  if (!firebase.apps.length) firebase.initializeApp(FIREBASE_CONFIG);
-  const auth = firebase.auth();
+  const firebaseApp = firebase.apps.find(app =>
+    app.options?.projectId === FIREBASE_CONFIG.projectId &&
+    app.options?.databaseURL === FIREBASE_CONFIG.databaseURL
+  ) || firebase.initializeApp(FIREBASE_CONFIG, 'swap-panel');
+  const auth = firebaseApp.auth();
 
   const SVG_ICON_PATHS = {
     mountain: '<path d="m3 20 6-12 4 7 3-10 5 15H3Z"/><path d="m8 10 2 3"/>',
@@ -2485,7 +2506,7 @@ javascript:(async()=>{
   const getAppearanceRefForCurrentUser = () => {
     const user = auth.currentUser;
     if (!user?.uid) throw new Error('Sign in before saving your panel size');
-    if (typeof firebase.database !== 'function') {
+    if (typeof firebaseApp.database !== 'function') {
       throw new Error('Firebase Realtime Database is not available yet');
     }
     if (appearanceUid !== user.uid || !appearanceRef) {
@@ -2561,14 +2582,14 @@ javascript:(async()=>{
       setAppearanceStatus('Sign in to load your personal panel size.');
       return;
     }
-    if (typeof firebase.database !== 'function') {
+    if (typeof firebaseApp.database !== 'function') {
       setAppearanceStatus('Firebase Realtime Database is not available.', 'err');
       return;
     }
 
     try {
       appearanceUid = user.uid;
-      appearanceRef = firebase.database().ref(`users/${user.uid}/menuAppearance`);
+      appearanceRef = firebaseApp.database().ref(`users/${user.uid}/menuAppearance`);
       appearanceListener = snapshot => {
         const saved = snapshot.val();
         if (saved == null) {
@@ -2741,12 +2762,14 @@ javascript:(async()=>{
     setAppearanceStatus('Connecting to personal settings…');
 
     try {
-      await loadScript('https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js');
       if (typeof firebase.database !== 'function') {
+        await loadScript(firebaseScriptUrl('firebase-database'));
+      }
+      if (typeof firebaseApp.database !== 'function') {
         throw new Error('Firebase Realtime Database SDK did not initialize');
       }
       if (auth.currentUser?.uid !== user.uid) return;
-      const database = firebase.database();
+      const database = firebaseApp.database();
       const forceWebSockets = database.INTERNAL?.forceWebSockets;
       if (typeof forceWebSockets === 'function') {
         database.INTERNAL.forceWebSockets();
@@ -2754,7 +2777,7 @@ javascript:(async()=>{
         console.warn('[swap] Firebase WebSocket transport override is unavailable; using the SDK default.');
       }
       startAppearanceSync(user);
-      menuLockRef = firebase.database().ref('controls/menuLocks');
+      menuLockRef = database.ref('controls/menuLocks');
       menuLockListener = snapshot => applyRemoteMenuLocks(snapshot.val() || {});
       menuLockRef.on('value', menuLockListener, error => {
         menuLockReady = false;
