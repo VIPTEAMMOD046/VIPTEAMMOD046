@@ -113,6 +113,16 @@
       pointer-events: none;
       mix-blend-mode: var(--night-look-blend, screen);
     }
+    .atmosphere-overlay {
+      position: absolute;
+      z-index: 1;
+      inset: 0;
+      display: none;
+      background: var(--atmosphere-background, none);
+      mix-blend-mode: screen;
+      pointer-events: none;
+    }
+    .stage.has-atmosphere .atmosphere-overlay { display: block; }
     .stage-overlay {
       position: absolute;
       z-index: 2;
@@ -541,6 +551,7 @@
 
     <section class="stage" id="stage" aria-label="Camera preview">
       <video id="cameraVideo" autoplay playsinline muted></video>
+      <div class="atmosphere-overlay" aria-hidden="true"></div>
       <div class="composition-grid" aria-hidden="true"></div>
       <canvas id="faceCanvas" aria-hidden="true"></canvas>
       <div class="hud">
@@ -641,13 +652,26 @@
         <label class="setting-label" for="nightLookSelect"><span>Night look style</span></label>
         <select class="setting-select" id="nightLookSelect">
           <option value="boost">Green low-light boost</option>
-          <option value="day-for-night">Day-for-night · moonlit</option>
+          <option value="day-for-night">Day-for-night · balanced moonlight</option>
+          <option value="deep-night">Day-for-night · deep night</option>
+          <option value="twilight">Day-for-night · dusk / blue hour</option>
         </select>
         <small class="setting-help">Darkens and desaturates daytime footage with a subtle moonlit tone. For best results, shoot in open shade, avoid bright sky, and lower camera exposure if supported.</small>
       </div>
       <div>
-        <label class="setting-label" for="nightStrengthSlider"><span>Night look strength</span><output id="nightStrengthValue">70%</output></label>
-        <input id="nightStrengthSlider" type="range" min="0" max="100" step="1" value="85" aria-label="Night look strength">
+        <label class="setting-label" for="atmosphereSelect"><span>Atmosphere effect</span></label>
+        <select class="setting-select" id="atmosphereSelect">
+          <option value="none">None</option>
+          <option value="fog">Fog · ground mist</option>
+          <option value="mist">Mist · soft haze</option>
+          <option value="haze">Haze · warm air</option>
+          <option value="glow">Soft glow</option>
+        </select>
+        <small class="setting-help">Atmosphere can be used by itself or layered over a night look.</small>
+      </div>
+      <div>
+        <label class="setting-label" for="nightStrengthSlider"><span>Look / effect strength</span><output id="nightStrengthValue">85%</output></label>
+        <input id="nightStrengthSlider" type="range" min="0" max="100" step="1" value="85" aria-label="Look and effect strength">
       </div>
       <div class="toggle-row">
         <div class="toggle-copy">
@@ -975,6 +999,7 @@
       const nightToggle = $("nightToggle");
       const nightChip = $("nightChip");
       const nightLookSelect = $("nightLookSelect");
+      const atmosphereSelect = $("atmosphereSelect");
       const nightStrengthSlider = $("nightStrengthSlider");
       const nightStrengthValue = $("nightStrengthValue");
       const downloadButton = $("downloadButton");
@@ -1278,21 +1303,109 @@
 
       function getNightLook() {
         const strength = Math.min(1, Math.max(0, Number(nightStrengthSlider.value) / 100));
-        if (nightLookSelect.value === "day-for-night") {
+        let look;
+        if (nightLookSelect.value === "deep-night") {
+          const darkening = Math.pow(strength, 1.15);
+          look = {
+            filter: `brightness(${(1 - .78 * darkening).toFixed(2)}) contrast(${(1 + .2 * strength).toFixed(2)}) saturate(${(1 - .78 * strength).toFixed(2)}) hue-rotate(-6deg)`,
+            overlay: `rgba(8, 15, 35, ${(0.68 * strength).toFixed(3)})`,
+            blend: "multiply",
+            label: "DEEP NIGHT"
+          };
+        } else if (nightLookSelect.value === "twilight") {
+          look = {
+            filter: `brightness(${(1 - .46 * strength).toFixed(2)}) contrast(${(1 + .1 * strength).toFixed(2)}) saturate(${(1 - .42 * strength).toFixed(2)}) hue-rotate(${(-14 * strength).toFixed(1)}deg)`,
+            overlay: `rgba(45, 28, 72, ${(0.42 * strength).toFixed(3)})`,
+            blend: "multiply",
+            label: "DUSK / BLUE HOUR"
+          };
+        } else if (nightLookSelect.value === "day-for-night") {
           const darkening = Math.pow(strength, 1.2);
-          return {
+          look = {
             filter: `brightness(${(1 - .72 * darkening).toFixed(2)}) contrast(${(1 + .12 * strength).toFixed(2)}) saturate(${(1 - .62 * strength).toFixed(2)}) hue-rotate(${(-4 * strength).toFixed(1)}deg)`,
             overlay: `rgba(14, 22, 44, ${(0.58 * strength).toFixed(3)})`,
             blend: "multiply",
-            label: "DAY-FOR-NIGHT"
+            label: "MOONLIT"
+          };
+        } else {
+          look = {
+            filter: `brightness(${(1 + .45 * strength).toFixed(2)}) contrast(${(1 + .3 * strength).toFixed(2)}) saturate(${(1 - .55 * strength).toFixed(2)}) sepia(${(.8 * strength).toFixed(2)}) hue-rotate(${(52 * strength).toFixed(1)}deg)`,
+            overlay: `rgba(104, 255, 112, ${(0.12 * strength).toFixed(3)})`,
+            blend: "screen",
+            label: "LOW-LIGHT BOOST"
           };
         }
-        return {
-          filter: `brightness(${(1 + .45 * strength).toFixed(2)}) contrast(${(1 + .3 * strength).toFixed(2)}) saturate(${(1 - .55 * strength).toFixed(2)}) sepia(${(.8 * strength).toFixed(2)}) hue-rotate(${(52 * strength).toFixed(1)}deg)`,
-          overlay: `rgba(104, 255, 112, ${(0.12 * strength).toFixed(3)})`,
-          blend: "screen",
-          label: "LOW-LIGHT BOOST"
+        look.strength = strength;
+        look.atmosphere = atmosphereSelect.value;
+        return look;
+      }
+
+      function atmosphereBackground(effect, strength) {
+        if (effect === "fog") {
+          return `linear-gradient(to top, rgba(221, 229, 231, ${(0.5 * strength).toFixed(3)}) 0%, rgba(221, 229, 231, ${(0.2 * strength).toFixed(3)}) 36%, transparent 78%), linear-gradient(90deg, transparent 12%, rgba(222, 230, 232, ${(0.13 * strength).toFixed(3)}) 48%, transparent 88%)`;
+        }
+        if (effect === "mist") {
+          return `linear-gradient(to top, rgba(222, 232, 236, ${(0.3 * strength).toFixed(3)}) 0%, transparent 66%), linear-gradient(180deg, transparent 38%, rgba(225, 233, 236, ${(0.18 * strength).toFixed(3)}) 52%, transparent 70%)`;
+        }
+        if (effect === "haze") {
+          return `linear-gradient(180deg, rgba(255, 217, 168, ${(0.24 * strength).toFixed(3)}) 0%, rgba(255, 226, 190, ${(0.1 * strength).toFixed(3)}) 38%, transparent 76%)`;
+        }
+        if (effect === "glow") {
+          return `radial-gradient(ellipse at 50% 42%, rgba(255, 244, 211, ${(0.38 * strength).toFixed(3)}) 0%, rgba(255, 238, 210, ${(0.14 * strength).toFixed(3)}) 38%, transparent 75%)`;
+        }
+        return "none";
+      }
+
+      function drawAtmosphere(context, width, height, effect, strength) {
+        if (effect === "none" || strength <= 0) return;
+        context.save();
+        context.setTransform(1, 0, 0, 1, 0, 0);
+        context.globalCompositeOperation = "screen";
+        const drawVerticalGradient = (top, bottom, stops) => {
+          const gradient = context.createLinearGradient(0, top, 0, bottom);
+          stops.forEach(([position, color]) => gradient.addColorStop(position, color));
+          context.fillStyle = gradient;
+          context.fillRect(0, 0, width, height);
         };
+        if (effect === "fog" || effect === "mist") {
+          const amount = (effect === "fog" ? .5 : .3) * strength;
+          drawVerticalGradient(height, height * .2, [
+            [0, `rgba(221, 230, 233, ${amount})`],
+            [.45, `rgba(221, 230, 233, ${amount * .55})`],
+            [1, "rgba(221, 230, 233, 0)"]
+          ]);
+          if (effect === "fog") {
+            drawVerticalGradient(height * .74, height * .48, [
+              [0, "rgba(224, 232, 234, 0)"],
+              [.5, `rgba(224, 232, 234, ${.2 * strength})`],
+              [1, "rgba(224, 232, 234, 0)"]
+            ]);
+          } else {
+            drawVerticalGradient(height * .64, height * .36, [
+              [0, "rgba(224, 232, 234, 0)"],
+              [.5, `rgba(224, 232, 234, ${.12 * strength})`],
+              [1, "rgba(224, 232, 234, 0)"]
+            ]);
+          }
+        } else if (effect === "haze") {
+          drawVerticalGradient(0, height, [
+            [0, `rgba(255, 219, 174, ${.24 * strength})`],
+            [.38, `rgba(255, 228, 197, ${.1 * strength})`],
+            [1, "rgba(255, 228, 197, 0)"]
+          ]);
+        } else if (effect === "glow") {
+          const glow = context.createRadialGradient(width * .5, height * .42, 0, width * .5, height * .42, Math.max(width, height) * .55);
+          glow.addColorStop(0, `rgba(255, 244, 211, ${.34 * strength})`);
+          glow.addColorStop(.55, `rgba(255, 238, 210, ${.12 * strength})`);
+          glow.addColorStop(1, "rgba(255, 238, 210, 0)");
+          context.fillStyle = glow;
+          context.fillRect(0, 0, width, height);
+        }
+        context.restore();
+      }
+
+      function hasVisualEffect() {
+        return nightVision || atmosphereSelect.value !== "none";
       }
 
       function updateNightLook() {
@@ -1302,22 +1415,26 @@
         stage.style.setProperty("--night-look-filter", look.filter);
         stage.style.setProperty("--night-look-overlay", look.overlay);
         stage.style.setProperty("--night-look-blend", look.blend);
-        nightChip.textContent = look.label;
+        stage.style.setProperty("--atmosphere-background", atmosphereBackground(look.atmosphere, look.strength));
+        stage.classList.toggle("night-mode", nightVision);
+        stage.classList.toggle("has-atmosphere", look.atmosphere !== "none");
+        nightChip.hidden = !hasVisualEffect();
+        nightChip.textContent = look.atmosphere === "none"
+          ? look.label
+          : `${nightVision ? look.label + " · " : ""}${look.atmosphere.toUpperCase()}`;
+        const recordingActive = recorder && (recorder.state === "recording" || recorder.state === "paused");
+        if (hasVisualEffect() && recordingActive) recordingHadNightVision = true;
       }
 
       function setNightVision(enabled) {
         nightVision = enabled;
         updateNightLook();
-        stage.classList.toggle("night-mode", enabled);
-        nightChip.hidden = !enabled;
         nightButton.setAttribute("aria-pressed", String(enabled));
         nightToggle.checked = enabled;
         const recordingActive = recorder && (recorder.state === "recording" || recorder.state === "paused");
-        if (enabled && recordingActive) recordingHadNightVision = true;
-        setStatus(enabled
-          ? recordingActive
-            ? `${getNightLook().label === "DAY-FOR-NIGHT" ? "Day-for-night" : "Low-light boost"} is on and included in the recording.`
-            : `${getNightLook().label === "DAY-FOR-NIGHT" ? "Day-for-night" : "Low-light boost"} is on at ${nightStrengthSlider.value}%. This is a visual effect, not infrared night vision.`
+        if (hasVisualEffect() && recordingActive) recordingHadNightVision = true;
+        setStatus(hasVisualEffect()
+          ? `${nightChip.textContent} is active at ${nightStrengthSlider.value}%${recordingActive ? " and included in the recording" : ""}.`
           : "Night look is off.", false);
       }
 
@@ -2339,7 +2456,8 @@
           if (onComplete) onComplete();
           return;
         }
-        if (nightVision) context.filter = getNightLook().filter;
+        const look = hasVisualEffect() ? getNightLook() : null;
+        if (nightVision && look) context.filter = look.filter;
         if (cameraFacing === "user" && mirrorPhotoToggle.checked) {
           context.translate(canvas.width, 0);
           context.scale(-1, 1);
@@ -2355,13 +2473,17 @@
           canvas.width,
           canvas.height
         );
-        if (nightVision) {
-          const look = getNightLook();
+        context.filter = "none";
+        if (look) {
           context.save();
-          context.globalCompositeOperation = look.blend;
-          context.fillStyle = look.overlay;
-          context.fillRect(0, 0, canvas.width, canvas.height);
+          context.setTransform(1, 0, 0, 1, 0, 0);
+          if (nightVision) {
+            context.globalCompositeOperation = look.blend;
+            context.fillStyle = look.overlay;
+            context.fillRect(0, 0, canvas.width, canvas.height);
+          }
           context.restore();
+          drawAtmosphere(context, canvas.width, canvas.height, look.atmosphere, look.strength);
         }
         const requestedMimeType = photoFormatSelect.value;
         const quality = Number(photoQualitySlider.value);
@@ -2497,18 +2619,21 @@
         recordingContext.save();
         recordingContext.setTransform(1, 0, 0, 1, 0, 0);
         recordingContext.clearRect(0, 0, width, height);
-        const nightLook = nightVision ? getNightLook() : null;
-        recordingContext.filter = nightLook ? nightLook.filter : "none";
+        const nightLook = hasVisualEffect() ? getNightLook() : null;
+        recordingContext.filter = nightVision && nightLook ? nightLook.filter : "none";
         recordingContext.translate(width / 2, height / 2);
         recordingContext.scale(cameraFacing === "user" ? -digitalZoom : digitalZoom, digitalZoom);
         recordingContext.drawImage(video, -width / 2, -height / 2, width, height);
         recordingContext.restore();
-        if (nightLook) {
+        if (nightLook && nightVision) {
           recordingContext.save();
           recordingContext.globalCompositeOperation = nightLook.blend;
           recordingContext.fillStyle = nightLook.overlay;
           recordingContext.fillRect(0, 0, width, height);
           recordingContext.restore();
+        }
+        if (nightLook) {
+          drawAtmosphere(recordingContext, width, height, nightLook.atmosphere, nightLook.strength);
         }
         if (recordingSlate && recordingSlate.burnSlate) {
           const margin = Math.round(width * .035);
@@ -2546,7 +2671,7 @@
         if (!recordingContext) {
           throw new Error("Could not prepare the video preview for recording.");
         }
-        recordingHadNightVision = nightVision;
+        recordingHadNightVision = hasVisualEffect();
         lastRecordingFrameAt = 0;
         drawRecordingFrame(performance.now());
         recordingStream = recordingCanvas.captureStream(recordingFrameRate);
@@ -3045,7 +3170,7 @@
                 setStatus("Recording was interrupted; the available video was saved.", true);
               } else {
                 setStatus(recordingHadNightVision
-                  ? "Video recording with the selected night look downloaded."
+                  ? "Video recording with the selected visual effects downloaded."
                   : "Video recording downloaded.", false);
               }
             } else {
@@ -3144,8 +3269,8 @@
             recordingTimer.textContent = formatDuration(recordingElapsedMs + currentSegment);
           }, 250);
           recoveryRefreshTimer = window.setInterval(refreshStorageEstimate, 15000);
-          setStatus(nightVision
-            ? `Recording Scene ${sceneNumber}, Take ${String(takeNumber).padStart(2, "0")} with ${getNightLook().label === "DAY-FOR-NIGHT" ? "day-for-night" : "low-light boost"}. Tap the shutter to stop.`
+          setStatus(hasVisualEffect()
+            ? `Recording Scene ${sceneNumber}, Take ${String(takeNumber).padStart(2, "0")} with ${nightChip.textContent.toLowerCase()}. Tap the shutter to stop.`
             : `Recording Scene ${sceneNumber}, Take ${String(takeNumber).padStart(2, "0")}. Tap the shutter to stop and download.`, false);
           requestScreenWakeLock();
         } catch (error) {
@@ -3205,6 +3330,12 @@
       nightButton.addEventListener("click", () => setNightVision(!nightVision));
       nightToggle.addEventListener("change", () => setNightVision(nightToggle.checked));
       nightLookSelect.addEventListener("change", updateNightLook);
+      atmosphereSelect.addEventListener("change", () => {
+        updateNightLook();
+        setStatus(hasVisualEffect()
+          ? `${nightChip.textContent} is active at ${nightStrengthSlider.value}%.`
+          : "Atmosphere effect is off.", false);
+      });
       nightStrengthSlider.addEventListener("input", updateNightLook);
       autoFocusToggle.addEventListener("change", () => setAutofocus(autoFocusToggle.checked, true));
       exposureModeSelect.addEventListener("change", () => setExposureMode(true));
