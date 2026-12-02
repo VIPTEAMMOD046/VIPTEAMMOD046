@@ -343,7 +343,8 @@
     .settings-panel.film-setup {
       grid-template-columns: minmax(135px, .7fr) minmax(175px, 1fr) minmax(175px, 1fr) minmax(175px, 1fr) minmax(175px, 1fr);
     }
-    .settings-panel.face-setup { grid-template-columns: minmax(150px, .8fr) minmax(190px, 1fr) minmax(180px, 1fr) minmax(150px, .8fr); }
+    .settings-panel.face-setup { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .face-setup .settings-heading, .face-setup > .production-note { grid-column: 1 / -1; }
     .settings-heading { gap: 9px; color: #e2eae2; font-size: 12px; font-weight: 650; }
     .settings-heading svg { width: 17px; height: 17px; color: var(--accent); }
     .setting-label { display: flex; justify-content: space-between; gap: 10px; margin-bottom: 9px; color: #9aa79d; font-size: 11px; }
@@ -564,7 +565,7 @@
     @media (min-width: 621px) and (max-width: 1040px) {
       .settings-panel { grid-template-columns: repeat(3, minmax(0, 1fr)); }
       .settings-panel.film-setup { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-      .settings-panel.face-setup { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .settings-panel.face-setup { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
     @media (max-width: 620px) {
       .app-shell { width: min(100% - 20px, 520px); gap: 12px; padding-top: max(14px, env(safe-area-inset-top)); }
@@ -920,18 +921,38 @@
       </div>
       <p class="production-note" id="sceneTip">Scene 01: Start with a wide hall shot, then hold on the locked door.</p>
     </section>
-    <section class="settings-panel face-setup" aria-label="Face tracking settings">
+    <section class="settings-panel face-setup" aria-label="Face, body, and hand tracking settings">
       <div class="settings-heading">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><path d="M8.5 10h.01M15.5 10h.01M8 15c1.1 1.2 2.4 1.8 4 1.8s2.9-.6 4-1.8"/></svg>
-        Face tracking
+        Subject tracking
       </div>
       <div class="toggle-row">
         <div class="toggle-copy">
           <strong>Track faces</strong>
-          <span>Preview-only boxes use confidence and size checks, then wait for a stable match. Recorded video stays clean.</span>
+          <span>Preview-only face boxes; recorded video stays clean.</span>
         </div>
         <label class="switch" aria-label="Track faces">
           <input id="faceTrackingToggle" type="checkbox" disabled>
+          <span class="switch-track"></span>
+        </label>
+      </div>
+      <div class="toggle-row">
+        <div class="toggle-copy">
+          <strong>Track body movement</strong>
+          <span>Follow body pose and joints in the live preview.</span>
+        </div>
+        <label class="switch" aria-label="Track body movement">
+          <input id="bodyTrackingToggle" type="checkbox" disabled>
+          <span class="switch-track"></span>
+        </label>
+      </div>
+      <div class="toggle-row">
+        <div class="toggle-copy">
+          <strong>Track hands and fingers</strong>
+          <span>Show finger joints and fingertip positions.</span>
+        </div>
+        <label class="switch" aria-label="Track hands and fingers">
+          <input id="handTrackingToggle" type="checkbox" disabled>
           <span class="switch-track"></span>
         </label>
       </div>
@@ -960,7 +981,7 @@
           <option value="5">Up to 5</option>
         </select>
       </div>
-      <p class="production-note" id="faceStatus">Distance is estimated from face size in the frame, not metres. Low-confidence and unstable detections are filtered; frames stay on this device.</p>
+      <p class="production-note" id="faceStatus" role="status" aria-live="polite">Optional on-device tracking draws on the live preview only. Multiple trackers may slow preview; all tracking pauses during recording.</p>
     </section>
 
     <section class="feature-panel" aria-label="Advanced camera controls">
@@ -1261,6 +1282,8 @@
       const sceneTip = $("sceneTip");
       const faceCanvas = $("faceCanvas");
       const faceTrackingToggle = $("faceTrackingToggle");
+      const bodyTrackingToggle = $("bodyTrackingToggle");
+      const handTrackingToggle = $("handTrackingToggle");
       const faceDistanceSelect = $("faceDistanceSelect");
       const faceModelSelect = $("faceModelSelect");
       const maxFacesSelect = $("maxFacesSelect");
@@ -1362,9 +1385,12 @@
       let recordingSlate = null;
       const takeCounts = new Map();
       let faceDetector = null;
+      let poseLandmarker = null;
+      let handLandmarker = null;
       let faceDetectionTimer = null;
       let faceTrackingGeneration = 0;
       let previousFaceTracks = [];
+      let previousPoseLandmarks = [];
       let nextFaceTrackId = 1;
       let faceVisionPromise = null;
       let faceDetectionCanvas = null;
@@ -1591,6 +1617,20 @@
       const firebaseScriptPromises = new Map();
       const faceRuntimeUrl = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.3/vision_bundle.mjs";
       const faceWasmRoot = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.3/wasm";
+      const poseModelUrl = "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task";
+      const handModelUrl = "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
+      const poseConnections = [
+        [0, 1], [1, 2], [2, 3], [3, 7], [0, 4], [4, 5], [5, 6], [6, 8], [9, 10],
+        [11, 12], [11, 13], [13, 15], [15, 17], [15, 19], [15, 21], [17, 19],
+        [12, 14], [14, 16], [16, 18], [16, 20], [16, 22], [18, 20],
+        [11, 23], [12, 24], [23, 24], [23, 25], [25, 27], [27, 29], [29, 31],
+        [27, 31], [24, 26], [26, 28], [28, 30], [30, 32], [28, 32]
+      ];
+      const handConnections = [
+        [0, 1], [1, 2], [2, 3], [3, 4], [0, 5], [5, 6], [6, 7], [7, 8],
+        [5, 9], [9, 10], [10, 11], [11, 12], [9, 13], [13, 14], [14, 15],
+        [15, 16], [13, 17], [17, 18], [18, 19], [19, 20], [0, 17]
+      ];
 
       function setStatus(message, isError) {
         statusLine.textContent = message;
@@ -2460,10 +2500,16 @@
 
       function updateFaceSupport() {
         faceTrackingToggle.disabled = false;
+        bodyTrackingToggle.disabled = false;
+        handTrackingToggle.disabled = false;
         faceDistanceSelect.disabled = false;
         faceModelSelect.disabled = false;
         maxFacesSelect.disabled = false;
-        faceStatus.textContent = "Face size estimates distance, not metres. Low-confidence and unstable detections are filtered; tracking frames stay on this device.";
+        faceStatus.textContent = "On-device preview only. Multiple trackers may slow preview; tracking pauses during recording.";
+      }
+
+      function hasEnabledSubjectTracking() {
+        return faceTrackingToggle.checked || bodyTrackingToggle.checked || handTrackingToggle.checked;
       }
 
       function stopFaceTracking() {
@@ -2471,18 +2517,23 @@
         if (faceDetectionTimer) window.cancelAnimationFrame(faceDetectionTimer);
         faceDetectionTimer = null;
         if (faceDetector) faceDetector.close();
+        if (poseLandmarker) poseLandmarker.close();
+        if (handLandmarker) handLandmarker.close();
         faceDetector = null;
+        poseLandmarker = null;
+        handLandmarker = null;
         faceDetectionCanvas = null;
         faceDetectionContext = null;
         previousFaceTracks = [];
+        previousPoseLandmarks = [];
         lastFaceVideoTime = -1;
         lastFaceDetectionAt = 0;
         const context = faceCanvas.getContext("2d");
         if (context) context.clearRect(0, 0, faceCanvas.width, faceCanvas.height);
-        if (faceTrackingToggle.checked) {
+        if (hasEnabledSubjectTracking()) {
           faceStatus.textContent = "Tracking will start when the camera is on.";
         } else {
-          faceStatus.textContent = "Face tracking is off.";
+          faceStatus.textContent = "Subject tracking is off.";
         }
       }
 
@@ -2493,11 +2544,13 @@
         return Number.isFinite(confidence) ? confidence : 0;
       }
 
-      function drawFaceDetections(detections, clearTracks) {
+      function drawFaceDetections(detections, clearTracks, poseResults, handResults) {
         const bounds = stage.getBoundingClientRect();
         const displayWidth = bounds.width;
         const displayHeight = bounds.height;
-        if (!displayWidth || !displayHeight || !video.videoWidth || !video.videoHeight) return 0;
+        if (!displayWidth || !displayHeight || !video.videoWidth || !video.videoHeight) {
+          return { faces: 0, bodies: 0, hands: 0 };
+        }
         const pixelRatio = window.devicePixelRatio || 1;
         const canvasWidth = Math.round(displayWidth * pixelRatio);
         const canvasHeight = Math.round(displayHeight * pixelRatio);
@@ -2506,7 +2559,7 @@
           faceCanvas.height = canvasHeight;
         }
         const context = faceCanvas.getContext("2d");
-        if (!context) return;
+        if (!context) return { faces: 0, bodies: 0, hands: 0 };
         context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
         context.clearRect(0, 0, displayWidth, displayHeight);
 
@@ -2517,6 +2570,53 @@
         const usedTrackIds = new Set();
         const tracks = [];
         let confirmedCount = 0;
+        let bodyCount = 0;
+        let handCount = 0;
+
+        const getPoint = (landmark) => ({
+          x: landmark.x * video.videoWidth * scale + offsetX,
+          y: landmark.y * video.videoHeight * scale + offsetY
+        });
+        const isVisible = (landmark, minimumVisibility) =>
+          Number.isFinite(landmark.visibility) ? landmark.visibility >= minimumVisibility : true;
+        const drawLabel = (label, x, y, color, textColor) => {
+          context.save();
+          context.font = "600 11px system-ui, sans-serif";
+          const labelWidth = context.measureText(label).width + 14;
+          const labelY = Math.max(0, y - 21);
+          context.fillStyle = color;
+          context.fillRect(x, labelY, labelWidth, 19);
+          context.fillStyle = textColor;
+          context.textBaseline = "middle";
+          context.fillText(label, x + 7, labelY + 9.5);
+          context.restore();
+        };
+        const drawSkeleton = (landmarks, connections, color, minimumVisibility, jointRadius, tips) => {
+          context.save();
+          context.strokeStyle = color;
+          context.fillStyle = color;
+          context.lineWidth = Math.max(1.5, displayWidth / 300);
+          context.lineCap = "round";
+          connections.forEach(([startIndex, endIndex]) => {
+            const start = landmarks[startIndex];
+            const end = landmarks[endIndex];
+            if (!start || !end || !isVisible(start, minimumVisibility) || !isVisible(end, minimumVisibility)) return;
+            const startPoint = getPoint(start);
+            const endPoint = getPoint(end);
+            context.beginPath();
+            context.moveTo(startPoint.x, startPoint.y);
+            context.lineTo(endPoint.x, endPoint.y);
+            context.stroke();
+          });
+          landmarks.forEach((landmark, index) => {
+            if (!landmark || !isVisible(landmark, minimumVisibility)) return;
+            const point = getPoint(landmark);
+            context.beginPath();
+            context.arc(point.x, point.y, tips && tips.has(index) ? jointRadius * 1.8 : jointRadius, 0, Math.PI * 2);
+            context.fill();
+          });
+          context.restore();
+        };
 
         const drawTrack = (track) => {
           if (track.hits < 2) return;
@@ -2527,19 +2627,11 @@
           const height = track.height * scale;
           context.save();
           context.globalAlpha = track.misses ? .48 : 1;
-          context.strokeStyle = "#b7ff7c";
+          context.strokeStyle = "#d0b47f";
           context.lineWidth = Math.max(2, displayWidth / 240);
           context.strokeRect(x, y, width, height);
-          const label = `FACE ${track.id}`;
-          context.font = "600 12px system-ui, sans-serif";
-          const labelWidth = context.measureText(label).width + 14;
-          const labelY = Math.max(0, y - 22);
-          context.fillStyle = "#b7ff7c";
-          context.fillRect(x, labelY, labelWidth, 20);
-          context.fillStyle = "#14200f";
-          context.textBaseline = "middle";
-          context.fillText(label, x + 7, labelY + 10);
           context.restore();
+          drawLabel(`FACE ${track.id}`, x, y, "#d0b47f", "#17140e");
         };
 
         if (!clearTracks) {
@@ -2597,7 +2689,52 @@
           });
         }
         previousFaceTracks = tracks;
-        return confirmedCount;
+        const poses = poseResults && poseResults.landmarks || [];
+        const nextPoseLandmarks = [];
+        poses.forEach((landmarks, index) => {
+          if (!Array.isArray(landmarks) || landmarks.length < 33) return;
+          const visibleCount = landmarks.filter((landmark) => landmark && isVisible(landmark, .35)).length;
+          if (visibleCount < 8) return;
+          const previous = previousPoseLandmarks[index];
+          let movement = 0;
+          let movementSamples = 0;
+          if (previous) {
+            landmarks.forEach((landmark, landmarkIndex) => {
+              const prior = previous[landmarkIndex];
+              if (!landmark || !prior || !isVisible(landmark, .5) || prior.visibility < .5) return;
+              movement += Math.hypot(landmark.x - prior.x, landmark.y - prior.y);
+              movementSamples += 1;
+            });
+          }
+          nextPoseLandmarks[index] = landmarks.map((landmark) => landmark
+            ? { x: landmark.x, y: landmark.y, visibility: Number.isFinite(landmark.visibility) ? landmark.visibility : 1 }
+            : null);
+          drawSkeleton(landmarks, poseConnections, "#d0b47f", .35, Math.max(2, displayWidth / 360));
+          const shouldersVisible = landmarks[11] && landmarks[12]
+            && isVisible(landmarks[11], .35) && isVisible(landmarks[12], .35);
+          const labelLandmark = shouldersVisible
+            ? { x: (landmarks[11].x + landmarks[12].x) / 2, y: Math.min(landmarks[11].y, landmarks[12].y) }
+            : landmarks[0];
+          if (labelLandmark && isVisible(labelLandmark, .35)) {
+            const point = getPoint(labelLandmark);
+            const moving = movementSamples >= 8 && movement / movementSamples > .018;
+            drawLabel(`BODY ${index + 1} · ${moving ? "MOVING" : "STEADY"}`, point.x, point.y, "#d0b47f", "#17140e");
+          }
+          bodyCount += 1;
+        });
+        previousPoseLandmarks = nextPoseLandmarks;
+        const hands = handResults && handResults.landmarks || [];
+        hands.forEach((landmarks, index) => {
+          if (!Array.isArray(landmarks) || landmarks.length < 21) return;
+          drawSkeleton(landmarks, handConnections, "#7ed8d1", 0, Math.max(1.5, displayWidth / 420), new Set([4, 8, 12, 16, 20]));
+          const wrist = landmarks[0];
+          if (wrist) {
+            const point = getPoint(wrist);
+            drawLabel(`HAND ${index + 1}`, point.x, point.y, "#7ed8d1", "#0c1716");
+          }
+          handCount += 1;
+        });
+        return { faces: confirmedCount, bodies: bodyCount, hands: handCount };
       }
 
       async function loadFaceVision() {
@@ -2605,7 +2742,12 @@
           faceVisionPromise = (async () => {
             const visionModule = await import(faceRuntimeUrl);
             const vision = await visionModule.FilesetResolver.forVisionTasks(faceWasmRoot);
-            return { FaceDetector: visionModule.FaceDetector, vision: vision };
+            return {
+              FaceDetector: visionModule.FaceDetector,
+              PoseLandmarker: visionModule.PoseLandmarker,
+              HandLandmarker: visionModule.HandLandmarker,
+              vision: vision
+            };
           })().catch((error) => {
             faceVisionPromise = null;
             throw error;
@@ -2616,47 +2758,88 @@
 
       async function startFaceTracking() {
         stopFaceTracking();
-        if (!faceTrackingToggle.checked) return;
+        if (!hasEnabledSubjectTracking()) return;
         if (!stream) {
-          faceStatus.textContent = "Face tracking will start when the camera is on.";
+          faceStatus.textContent = "Subject tracking will start when the camera is on.";
           return;
         }
         const generation = faceTrackingGeneration;
+        const trackFace = faceTrackingToggle.checked;
+        const trackBody = bodyTrackingToggle.checked;
+        const trackHands = handTrackingToggle.checked;
         const distanceProfile = faceDistanceProfiles[faceDistanceSelect.value] || faceDistanceProfiles.any;
         const modelKey = faceModelSelect.value === "auto" ? distanceProfile.model : faceModelSelect.value;
         const model = faceModels[modelKey] || faceModels.short;
-        faceStatus.textContent = `Loading ${model.label}. First use downloads the model and runtime; frames stay on-device.`;
+        const selectedTrackers = [];
+        if (trackFace) selectedTrackers.push(model.label);
+        if (trackBody) selectedTrackers.push("body pose");
+        if (trackHands) selectedTrackers.push("hand and finger landmarks");
+        faceStatus.textContent = `Loading ${selectedTrackers.join(", ")}. First use downloads models; analysis stays on-device.`;
         try {
           const runtime = await loadFaceVision();
-          if (generation !== faceTrackingGeneration || !faceTrackingToggle.checked) return;
-          const detector = await runtime.FaceDetector.createFromOptions(runtime.vision, {
-            baseOptions: { modelAssetPath: model.modelAssetPath },
-            runningMode: "VIDEO",
-            minDetectionConfidence: distanceProfile.minimumConfidence,
-            minSuppressionThreshold: .3
-          });
-          if (generation !== faceTrackingGeneration || !faceTrackingToggle.checked) {
-            detector.close();
-            return;
+          if (generation !== faceTrackingGeneration || !hasEnabledSubjectTracking()) return;
+          if (trackFace) {
+            const detector = await runtime.FaceDetector.createFromOptions(runtime.vision, {
+              baseOptions: { modelAssetPath: model.modelAssetPath },
+              runningMode: "VIDEO",
+              minDetectionConfidence: distanceProfile.minimumConfidence,
+              minSuppressionThreshold: .3
+            });
+            if (generation !== faceTrackingGeneration) {
+              detector.close();
+              return;
+            }
+            faceDetector = detector;
           }
-          faceDetector = detector;
+          if (trackBody) {
+            const landmarker = await runtime.PoseLandmarker.createFromOptions(runtime.vision, {
+              baseOptions: { modelAssetPath: poseModelUrl },
+              runningMode: "VIDEO",
+              numPoses: 2,
+              minPoseDetectionConfidence: .5,
+              minPosePresenceConfidence: .5,
+              minTrackingConfidence: .5
+            });
+            if (generation !== faceTrackingGeneration) {
+              landmarker.close();
+              return;
+            }
+            poseLandmarker = landmarker;
+          }
+          if (trackHands) {
+            const landmarker = await runtime.HandLandmarker.createFromOptions(runtime.vision, {
+              baseOptions: { modelAssetPath: handModelUrl },
+              runningMode: "VIDEO",
+              numHands: 2,
+              minHandDetectionConfidence: .45,
+              minHandPresenceConfidence: .45,
+              minTrackingConfidence: .45
+            });
+            if (generation !== faceTrackingGeneration) {
+              landmarker.close();
+              return;
+            }
+            handLandmarker = landmarker;
+          }
         } catch (error) {
           if (generation !== faceTrackingGeneration) return;
           faceTrackingToggle.checked = false;
+          bodyTrackingToggle.checked = false;
+          handTrackingToggle.checked = false;
           stopFaceTracking();
-          faceStatus.textContent = `Could not load face tracking: ${error.message || "check the internet connection and try again."}`;
+          faceStatus.textContent = `Could not start subject tracking: ${error.message || "check the internet connection and try again."}`;
           return;
         }
 
-        const detector = faceDetector;
-        faceStatus.textContent = `${model.label} ready for ${distanceProfile.label}. Tracking runs locally.`;
+        faceStatus.textContent = `${selectedTrackers.join(", ")} ready. Tracking runs locally and is preview-only.`;
         lastFaceVideoTime = -1;
         lastFaceDetectionAt = 0;
         const detectFrame = () => {
-          if (generation !== faceTrackingGeneration || !faceDetector || !stream) return;
+          if (generation !== faceTrackingGeneration || (!faceDetector && !poseLandmarker && !handLandmarker) || !stream) return;
           try {
             const timestamp = performance.now();
-            if (timestamp - lastFaceDetectionAt >= 120) {
+            const detectionInterval = trackBody || trackHands ? 200 : 120;
+            if (timestamp - lastFaceDetectionAt >= detectionInterval) {
               if (video.readyState >= 2 && video.currentTime !== lastFaceVideoTime) {
                 lastFaceVideoTime = video.currentTime;
                 lastFaceDetectionAt = timestamp;
@@ -2673,10 +2856,12 @@
                   faceDetectionCanvas.height = detectionHeight;
                 }
                 faceDetectionContext.drawImage(video, 0, 0, detectionWidth, detectionHeight);
-                const results = detector.detectForVideo(faceDetectionCanvas, timestamp);
+                const faceResults = faceDetector ? faceDetector.detectForVideo(faceDetectionCanvas, timestamp) : null;
+                const poseResults = poseLandmarker ? poseLandmarker.detectForVideo(faceDetectionCanvas, timestamp) : null;
+                const handResults = handLandmarker ? handLandmarker.detectForVideo(faceDetectionCanvas, timestamp) : null;
                 const scaleX = video.videoWidth / detectionWidth;
                 const scaleY = video.videoHeight / detectionHeight;
-                const detections = (results.detections || []).filter((detection) => {
+                const detections = (faceResults && faceResults.detections || []).filter((detection) => {
                   const box = detection.boundingBox;
                   if (!box || !box.width || !box.height) return false;
                   const relativeFaceSize = Math.sqrt((box.width * box.height) / (detectionWidth * detectionHeight));
@@ -2696,21 +2881,36 @@
                     }
                   };
                 }).slice(0, Number(maxFacesSelect.value));
-                const confirmedFaces = drawFaceDetections(detections, false);
-                faceStatus.textContent = confirmedFaces
-                  ? `Tracking ${confirmedFaces} confirmed face${confirmedFaces === 1 ? "" : "s"} at ${distanceProfile.label} with ${model.label}.`
-                  : `Scanning ${distanceProfile.label} locally with ${model.label}; confirming stable faces.`;
+                const counts = drawFaceDetections(
+                  detections,
+                  false,
+                  poseResults,
+                  handResults
+                );
+                const activity = [];
+                if (trackFace) activity.push(counts.faces
+                  ? `${counts.faces} face${counts.faces === 1 ? "" : "s"}`
+                  : `scanning ${distanceProfile.label} faces`);
+                if (trackBody) activity.push(counts.bodies
+                  ? `${counts.bodies} ${counts.bodies === 1 ? "body" : "bodies"}`
+                  : "scanning for bodies");
+                if (trackHands) activity.push(counts.hands
+                  ? `${counts.hands} hand${counts.hands === 1 ? "" : "s"}`
+                  : "scanning for hands");
+                faceStatus.textContent = `${activity.join(" · ")}. Preview only; tracking pauses during recording.`;
               } else if (timestamp - lastFaceDetectionAt >= 750) {
                 drawFaceDetections([], true);
                 lastFaceDetectionAt = timestamp;
-                faceStatus.textContent = "Camera frames stopped updating; face tracking cleared stale boxes.";
+                faceStatus.textContent = "Camera frames stopped updating; subject tracking cleared stale overlays.";
               }
             }
           } catch (error) {
             if (generation !== faceTrackingGeneration) return;
             faceTrackingToggle.checked = false;
+            bodyTrackingToggle.checked = false;
+            handTrackingToggle.checked = false;
             stopFaceTracking();
-            faceStatus.textContent = `Face tracking stopped: ${error.message || "the model could not analyze this camera."}`;
+            faceStatus.textContent = `Subject tracking stopped: ${error.message || "the model could not analyze this camera."}`;
             return;
           }
           faceDetectionTimer = window.requestAnimationFrame(detectFrame);
@@ -3145,7 +3345,7 @@
           setStatus(audioToggle.checked
             ? `${qualityStatus} Microphone audio is on.`
             : `${qualityStatus} Microphone audio is off.`, false);
-          if (faceTrackingToggle.checked) startFaceTracking();
+          if (hasEnabledSubjectTracking()) startFaceTracking();
         } catch (error) {
           stopStream();
           let message = "Could not start the camera. Check browser permissions and try again.";
@@ -4270,7 +4470,7 @@
           setStatus("Video recording is not supported in this browser.", true);
           return;
         }
-        let resumeFaceTrackingAfterRecording = false;
+        let resumeSubjectTrackingAfterRecording = false;
         recordingFinalizing = true;
         syncSeparateAudioToggle();
         captureButton.disabled = true;
@@ -4320,12 +4520,14 @@
           if (recordingAudioMixError) throw recordingAudioMixError;
           const outputStream = createRecordingStream();
           stopAudioMeter();
-          resumeFaceTrackingAfterRecording = faceTrackingToggle.checked;
-          if (resumeFaceTrackingAfterRecording) {
+          resumeSubjectTrackingAfterRecording = hasEnabledSubjectTracking();
+          if (resumeSubjectTrackingAfterRecording) {
             stopFaceTracking();
-            faceStatus.textContent = "Face tracking paused during recording to reduce camera load; it will resume after the take.";
+            faceStatus.textContent = "Subject tracking paused during recording to keep the take smooth; it will resume after the take.";
           }
           faceTrackingToggle.disabled = true;
+          bodyTrackingToggle.disabled = true;
+          handTrackingToggle.disabled = true;
           const outputVideoTrack = outputStream.getVideoTracks()[0];
           const outputSettings = outputVideoTrack && outputVideoTrack.getSettings ? outputVideoTrack.getSettings() : {};
           const outputWidth = outputSettings.width || recordingCanvas && recordingCanvas.width || video.videoWidth;
@@ -4471,10 +4673,12 @@
             captureButton.disabled = !stream;
             switchCameraButton.disabled = !stream;
             faceTrackingToggle.disabled = false;
+            bodyTrackingToggle.disabled = false;
+            handTrackingToggle.disabled = false;
             updateFrameRateHelp(false);
             updateFilmSetup();
             if (stream && audioToggle.checked) startAudioMeter();
-            if (resumeFaceTrackingAfterRecording && faceTrackingToggle.checked) startFaceTracking();
+            if (resumeSubjectTrackingAfterRecording && hasEnabledSubjectTracking()) startFaceTracking();
             backgroundSongFile.disabled = false;
             backgroundSongVolume.disabled = false;
             backgroundSongLoop.disabled = false;
@@ -4548,9 +4752,11 @@
           backgroundSongLoop.disabled = false;
           clearBackgroundSongButton.disabled = !backgroundSongObjectUrl;
           faceTrackingToggle.disabled = false;
+          bodyTrackingToggle.disabled = false;
+          handTrackingToggle.disabled = false;
           updateFrameRateHelp(false);
           if (stream && audioToggle.checked) startAudioMeter();
-          if (resumeFaceTrackingAfterRecording && faceTrackingToggle.checked) startFaceTracking();
+          if (resumeSubjectTrackingAfterRecording && hasEnabledSubjectTracking()) startFaceTracking();
           startButton.disabled = false;
           overlayStartButton.disabled = false;
           captureButton.disabled = !stream;
@@ -4672,9 +4878,10 @@
       persistStorageButton.addEventListener("click", requestPersistentStorage);
       clearRecoveryButton.addEventListener("click", deleteAllRecoveryCopies);
       faceTrackingToggle.addEventListener("change", () => {
-        if (faceTrackingToggle.checked) startFaceTracking();
-        else stopFaceTracking();
+        startFaceTracking();
       });
+      bodyTrackingToggle.addEventListener("change", startFaceTracking);
+      handTrackingToggle.addEventListener("change", startFaceTracking);
       faceModelSelect.addEventListener("change", () => {
         if (faceTrackingToggle.checked) startFaceTracking();
       });
