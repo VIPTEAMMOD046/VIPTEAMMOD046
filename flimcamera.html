@@ -445,7 +445,7 @@
           <option value="2k">2K / 1440p · QHD</option>
           <option value="4k">4K / 2160p · Ultra HD</option>
         </select>
-        <small class="setting-help">Maximum camera and encoder support; 4K may use more battery.</small>
+        <small class="setting-help">Choose before starting the camera. Changes while live apply after restarting the camera; unsupported sizes use the camera's maximum.</small>
       </div>
       <div class="toggle-row">
         <div class="toggle-copy">
@@ -964,28 +964,18 @@
         }
       }
 
-      async function applySelectedQuality() {
+      function applySelectedQuality() {
         const track = getVideoTrack();
-        if (!track || !track.applyConstraints) return;
         const quality = getSelectedQuality();
-        try {
-          await track.applyConstraints({
-            width: { ideal: quality.width },
-            height: { ideal: quality.height },
-            frameRate: { ideal: 30 }
-          });
-          const settings = track.getSettings ? track.getSettings() : {};
-          const actualWidth = settings.width || video.videoWidth;
-          const actualHeight = settings.height || video.videoHeight;
-          updateResolutionDisplay();
-          if (actualWidth && actualHeight && actualWidth * actualHeight < quality.width * quality.height) {
-            setStatus(`This camera provides ${actualWidth} × ${actualHeight}; recording will use the available resolution.`, false);
-          } else {
-            setStatus(`${quality.label} camera quality selected.`, false);
-          }
-        } catch (error) {
-          setStatus(`Could not change camera quality to ${quality.label}. The current camera resolution is unchanged.`, true);
+        if (!track) {
+          setStatus(`${quality.label} selected. It will be requested when you start the camera.`, false);
+          return;
         }
+        const settings = track.getSettings ? track.getSettings() : {};
+        const width = settings.width || video.videoWidth;
+        const height = settings.height || video.videoHeight;
+        const currentResolution = width && height ? ` The live camera remains at ${width} × ${height}.` : "";
+        setStatus(`${quality.label} selected for the next camera start.${currentResolution} Restart the camera to request a different resolution.`, false);
       }
 
       function stopStream() {
