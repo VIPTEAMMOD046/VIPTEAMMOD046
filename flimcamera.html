@@ -25,6 +25,61 @@
     button, input { font: inherit; }
     button { color: inherit; }
     button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid var(--green); outline-offset: 3px; }
+    [hidden] { display: none !important; }
+
+    .auth-screen {
+      min-height: 100vh;
+      padding: 24px;
+      display: grid;
+      place-items: center;
+      background:
+        radial-gradient(ellipse at 18% 0%, rgba(84, 125, 86, .18), transparent 34rem),
+        radial-gradient(ellipse at 92% 90%, rgba(83, 119, 88, .12), transparent 31rem),
+        #090d0b;
+    }
+    .auth-card {
+      width: min(100%, 430px);
+      padding: clamp(24px, 6vw, 38px);
+      border: 1px solid rgba(216, 245, 220, .14);
+      border-radius: 22px;
+      background: rgba(17, 24, 21, .94);
+      box-shadow: 0 24px 80px rgba(0, 0, 0, .35);
+    }
+    .auth-brand { display: flex; align-items: center; gap: 12px; margin-bottom: 30px; }
+    .auth-brand-mark {
+      width: 42px; height: 42px; display: grid; place-items: center;
+      border: 1px solid rgba(183, 255, 124, .34); border-radius: 14px;
+      background: rgba(183, 255, 124, .08); color: var(--green);
+    }
+    .auth-brand-mark svg { width: 22px; height: 22px; }
+    .auth-brand strong { display: block; font-size: 13px; letter-spacing: .12em; }
+    .auth-brand span { display: block; margin-top: 4px; color: var(--muted); font-size: 10px; letter-spacing: .1em; text-transform: uppercase; }
+    .auth-card h1 { margin: 0; font-size: 25px; letter-spacing: -.03em; }
+    .auth-description { margin: 9px 0 24px; color: #a4b0a7; font-size: 13px; line-height: 1.55; }
+    .auth-field { display: block; margin-top: 16px; }
+    .auth-field span { display: block; margin-bottom: 7px; color: #c9d4ca; font-size: 11px; font-weight: 650; }
+    .auth-field input {
+      width: 100%; min-height: 44px; padding: 0 12px;
+      border: 1px solid var(--line); border-radius: 11px;
+      background: #0c120e; color: #f0f4ee;
+    }
+    .auth-primary {
+      width: 100%; min-height: 44px; margin-top: 21px;
+      border: 0; border-radius: 12px; background: var(--green);
+      color: #14200f; font-weight: 750; cursor: pointer;
+    }
+    .auth-primary:hover:not(:disabled) { background: #cbff9f; }
+    .auth-secondary {
+      width: 100%; min-height: 38px; margin-top: 7px;
+      border: 0; background: transparent; color: #b7c5b9;
+      font-size: 11px; cursor: pointer;
+    }
+    .auth-secondary:hover:not(:disabled) { color: var(--green); }
+    .auth-status { min-height: 36px; margin: 14px 0 0; color: #99a89d; font-size: 11px; line-height: 1.5; }
+    .auth-status.error { color: #ff9a91; }
+    .auth-note { margin: 10px 0 0; color: #79867e; font-size: 10px; line-height: 1.5; }
+    .auth-user { max-width: 230px; overflow: hidden; color: #a4b0a7; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+    .app-shell[hidden] { display: none !important; }
 
     .app-shell {
       width: min(100% - 32px, 1120px);
@@ -523,6 +578,8 @@
       .feature-panel.two-column { grid-template-columns: 1fr; }
       .shot-checklist { gap: 6px; }
       .feature-button { padding: 0 9px; }
+      .auth-screen { padding: 14px; }
+      .auth-user { display: none; }
     }
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; transition-duration: .01ms !important; }
@@ -530,7 +587,35 @@
   </style>
 </head>
 <body>
-  <main class="app-shell">
+  <section class="auth-screen" id="authScreen" aria-labelledby="authTitle">
+    <div class="auth-card">
+      <div class="auth-brand">
+        <div class="auth-brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h2l1.2-1.6h4.6L15.5 6h2A2.5 2.5 0 0 1 20 8.5v8a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5z"/><circle cx="12" cy="12.5" r="3.3"/></svg>
+        </div>
+        <div><strong>FIELDLIGHT</strong><span>Mobile camera studio</span></div>
+      </div>
+      <h1 id="authTitle">Sign in to continue</h1>
+      <p class="auth-description">Use your Firebase account to open the camera studio.</p>
+      <form id="firebaseLoginForm">
+        <label class="auth-field" for="authEmail">
+          <span>Email address</span>
+          <input id="authEmail" type="email" autocomplete="username" inputmode="email" placeholder="you@example.com" required>
+        </label>
+        <label class="auth-field" for="authPassword">
+          <span>Password</span>
+          <input id="authPassword" type="password" autocomplete="current-password" placeholder="Enter your password" required>
+        </label>
+        <button class="auth-primary" id="authSubmit" type="submit" disabled>Connecting to Firebase…</button>
+      </form>
+      <button class="auth-secondary" id="authResetButton" type="button" disabled>Forgot password?</button>
+      <p class="auth-status" id="authStatus" role="status" aria-live="polite">Connecting securely to Firebase Authentication…</p>
+      <button class="auth-secondary" id="authRetryButton" type="button" hidden>Retry Firebase connection</button>
+      <p class="auth-note">Sign-in requires this site to be hosted on an authorized domain. Opening the file directly may not work.</p>
+    </div>
+  </section>
+
+  <main class="app-shell" id="cameraApp" hidden>
     <header class="topbar">
       <div class="brand">
         <div class="brand-mark" aria-hidden="true">
@@ -542,6 +627,8 @@
         </div>
       </div>
       <div class="top-actions">
+        <span class="auth-user" id="authUserLabel" hidden></span>
+        <button class="quiet-button" id="signOutButton" type="button" hidden>Sign out</button>
         <button class="quiet-button" id="startButton" type="button">Start camera</button>
         <button class="icon-button" id="fullscreenButton" type="button" aria-label="Toggle fullscreen" title="Toggle fullscreen">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4"/></svg>
@@ -998,6 +1085,17 @@
   <script>
     (() => {
       const $ = (id) => document.getElementById(id);
+      const authScreen = $("authScreen");
+      const authForm = $("firebaseLoginForm");
+      const authEmail = $("authEmail");
+      const authPassword = $("authPassword");
+      const authSubmit = $("authSubmit");
+      const authResetButton = $("authResetButton");
+      const authRetryButton = $("authRetryButton");
+      const authStatus = $("authStatus");
+      const cameraApp = $("cameraApp");
+      const authUserLabel = $("authUserLabel");
+      const signOutButton = $("signOutButton");
       const stage = $("stage");
       const video = $("cameraVideo");
       const startButton = $("startButton");
@@ -1097,6 +1195,8 @@
       const clearRecoveryButton = $("clearRecoveryButton");
 
       let stream = null;
+      let firebaseAuth = null;
+      let firebaseAuthUser = null;
       let recorder = null;
       let recordingFinalizing = false;
       let recordingError = false;
@@ -1310,12 +1410,169 @@
         medium: { label: "medium distance", minimumFaceSize: .09, model: "short" },
         far: { label: "far distance", minimumFaceSize: .035, model: "full" }
       };
+      const FIREBASE_CONFIG = {
+        apiKey: "AIzaSyCQXFVVGKoESiXvRSNvcdOCHk3JJRauweo",
+        authDomain: "bypass-menu.firebaseapp.com",
+        projectId: "bypass-menu",
+        storageBucket: "bypass-menu.firebasestorage.app",
+        messagingSenderId: "727948786192",
+        appId: "1:727948786192:android:6b6097bdb6958b9afe2895",
+        databaseURL: "https://bypass-menu-default-rtdb.firebaseio.com"
+      };
+      const firebaseScriptPromises = new Map();
       const faceRuntimeUrl = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.3/vision_bundle.mjs";
       const faceWasmRoot = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.3/wasm";
 
       function setStatus(message, isError) {
         statusLine.textContent = message;
         statusLine.classList.toggle("error", Boolean(isError));
+      }
+
+      function setAuthStatus(message, isError) {
+        authStatus.textContent = message;
+        authStatus.classList.toggle("error", Boolean(isError));
+      }
+
+      function loadFirebaseScript(source) {
+        if (firebaseScriptPromises.has(source)) return firebaseScriptPromises.get(source);
+        const request = new Promise((resolve, reject) => {
+          const script = document.createElement("script");
+          script.src = source;
+          script.async = true;
+          script.addEventListener("load", resolve, { once: true });
+          script.addEventListener("error", () => {
+            script.remove();
+            reject(new Error("Could not load the Firebase Authentication SDK."));
+          }, { once: true });
+          document.head.appendChild(script);
+        }).catch((error) => {
+          firebaseScriptPromises.delete(source);
+          throw error;
+        });
+        firebaseScriptPromises.set(source, request);
+        return request;
+      }
+
+      function getFirebaseAuthError(error) {
+        const messages = {
+          "auth/invalid-email": "Enter a valid email address.",
+          "auth/invalid-credential": "The email or password is incorrect.",
+          "auth/user-not-found": "No Firebase account was found for that email.",
+          "auth/wrong-password": "The email or password is incorrect.",
+          "auth/user-disabled": "This Firebase account has been disabled.",
+          "auth/too-many-requests": "Too many attempts. Wait a little and try again.",
+          "auth/operation-not-allowed": "Email and password sign-in is not enabled for this Firebase project.",
+          "auth/unauthorized-domain": "This page's domain is not authorized in Firebase Authentication. Host it on an authorized domain."
+        };
+        if (error && error.code === "auth/unauthorized-domain" && location.protocol === "file:") {
+          return "Firebase sign-in cannot use a file:// page. Host this app on an authorized HTTPS domain or localhost.";
+        }
+        return messages[error && error.code] || (error && error.message) || "Firebase sign-in failed.";
+      }
+
+      async function initializeFirebaseAuth() {
+        authRetryButton.hidden = true;
+        authSubmit.disabled = true;
+        authResetButton.disabled = true;
+        authSubmit.textContent = "Connecting to Firebase…";
+        setAuthStatus("Connecting securely to Firebase Authentication…", false);
+        try {
+          if (!window.firebase) {
+            await loadFirebaseScript("https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js");
+          }
+          if (!window.firebase || typeof window.firebase.auth !== "function") {
+            await loadFirebaseScript("https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js");
+          }
+          if (!window.firebase || typeof window.firebase.auth !== "function") {
+            throw new Error("Firebase Authentication did not initialize.");
+          }
+          if (!window.firebase.apps.length) window.firebase.initializeApp(FIREBASE_CONFIG);
+          firebaseAuth = window.firebase.auth();
+          await firebaseAuth.setPersistence(window.firebase.auth.Auth.Persistence.LOCAL);
+          firebaseAuth.onAuthStateChanged((user) => {
+            firebaseAuthUser = user;
+            authRetryButton.hidden = true;
+            authSubmit.disabled = false;
+            authSubmit.textContent = "Sign in";
+            authResetButton.disabled = false;
+            if (user) {
+              authScreen.hidden = true;
+              cameraApp.hidden = false;
+              authUserLabel.hidden = false;
+              authUserLabel.textContent = user.email || "Firebase account";
+              signOutButton.hidden = false;
+              authPassword.value = "";
+              setAuthStatus("Signed in.", false);
+              return;
+            }
+            if (stream) stopStream();
+            cameraApp.hidden = true;
+            authScreen.hidden = false;
+            authUserLabel.hidden = true;
+            authUserLabel.textContent = "";
+            signOutButton.hidden = true;
+            authPassword.value = "";
+            setAuthStatus("Sign in with your Firebase email and password.", false);
+          }, (error) => {
+            authSubmit.disabled = true;
+            authResetButton.disabled = true;
+            setAuthStatus(`Could not verify the Firebase session: ${getFirebaseAuthError(error)}`, true);
+          });
+        } catch (error) {
+          authSubmit.disabled = true;
+          authResetButton.disabled = true;
+          authRetryButton.hidden = false;
+          authSubmit.textContent = "Sign in";
+          setAuthStatus(`Firebase initialization failed: ${getFirebaseAuthError(error)}`, true);
+        }
+      }
+
+      async function signInWithFirebase(event) {
+        event.preventDefault();
+        if (!firebaseAuth) {
+          setAuthStatus("Firebase is not ready yet. Retry the connection first.", true);
+          return;
+        }
+        const email = authEmail.value.trim();
+        const password = authPassword.value;
+        if (!email || !password) {
+          setAuthStatus("Enter your Firebase email and password.", true);
+          return;
+        }
+        authSubmit.disabled = true;
+        authSubmit.textContent = "Signing in…";
+        setAuthStatus("Signing in…", false);
+        try {
+          await firebaseAuth.signInWithEmailAndPassword(email, password);
+          authPassword.value = "";
+        } catch (error) {
+          setAuthStatus(getFirebaseAuthError(error), true);
+          authSubmit.disabled = false;
+          authSubmit.textContent = "Sign in";
+        }
+      }
+
+      async function sendFirebasePasswordReset() {
+        if (!firebaseAuth) {
+          setAuthStatus("Firebase is not ready yet. Retry the connection first.", true);
+          return;
+        }
+        const email = authEmail.value.trim();
+        if (!email) {
+          authEmail.focus();
+          setAuthStatus("Enter your account email first to receive a password reset link.", true);
+          return;
+        }
+        authResetButton.disabled = true;
+        setAuthStatus("Sending password reset email…", false);
+        try {
+          await firebaseAuth.sendPasswordResetEmail(email);
+          setAuthStatus("Password reset email sent. Check your inbox.", false);
+        } catch (error) {
+          setAuthStatus(getFirebaseAuthError(error), true);
+        } finally {
+          authResetButton.disabled = false;
+        }
       }
 
       function getNightLook() {
@@ -1442,6 +1699,27 @@
         const recordingActive = recorder && (recorder.state === "recording" || recorder.state === "paused");
         if (hasVisualEffect() && recordingActive) recordingHadNightVision = true;
       }
+
+      authForm.addEventListener("submit", signInWithFirebase);
+      authResetButton.addEventListener("click", sendFirebasePasswordReset);
+      authRetryButton.addEventListener("click", initializeFirebaseAuth);
+      signOutButton.addEventListener("click", async () => {
+        if (!firebaseAuth) return;
+        if (recorder && (recorder.state === "recording" || recorder.state === "paused")) {
+          setStatus("Stop and save the current recording before signing out.", true);
+          return;
+        }
+        signOutButton.disabled = true;
+        try {
+          stopStream();
+          await firebaseAuth.signOut();
+          setAuthStatus("Signed out.", false);
+        } catch (error) {
+          setStatus(`Could not sign out: ${getFirebaseAuthError(error)}`, true);
+        } finally {
+          signOutButton.disabled = false;
+        }
+      });
 
       function setNightVision(enabled) {
         nightVision = enabled;
@@ -3500,6 +3778,7 @@
       updateFilmSetup();
       updateFaceSupport();
       initializeRecoveryTools();
+      initializeFirebaseAuth();
     })();
   </script>
 </body>
