@@ -537,7 +537,7 @@
       <div class="toggle-row">
         <div class="toggle-copy">
           <strong>Track faces</strong>
-          <span>Preview-only boxes with temporary tracking IDs; video stays clean.</span>
+          <span>Preview-only boxes with temporary tracking IDs; recorded video stays clean.</span>
         </div>
         <label class="switch" aria-label="Track faces">
           <input id="faceTrackingToggle" type="checkbox" disabled>
@@ -545,10 +545,10 @@
         </label>
       </div>
       <div>
-        <label class="setting-label" for="faceModelSelect"><span>Native detector mode</span></label>
+        <label class="setting-label" for="faceModelSelect"><span>Face model</span></label>
         <select class="setting-select" id="faceModelSelect" disabled>
-          <option value="fast">Fast · real-time</option>
-          <option value="accurate">Accurate · slower</option>
+          <option value="short">BlazeFace · short range</option>
+          <option value="full">BlazeFace · full range</option>
         </select>
       </div>
       <div>
@@ -559,7 +559,7 @@
           <option value="5">Up to 5</option>
         </select>
       </div>
-      <p class="production-note" id="faceStatus">Uses the browser's built-in detector when available. Frames stay on this device; no model is downloaded.</p>
+      <p class="production-note" id="faceStatus">The runtime and selected model download on first use. Camera frames stay on this device and are not uploaded.</p>
     </section>
     <p class="status-line" id="statusLine" role="status" aria-live="polite">Allow camera and microphone for this site in your browser settings to reduce prompts. Private browsing may ask again.</p>
   </main>
@@ -625,6 +625,9 @@
       let faceTrackingGeneration = 0;
       let previousFaceTracks = [];
       let nextFaceTrackId = 1;
+      let faceVisionPromise = null;
+      let lastFaceVideoTime = -1;
+      let lastFaceDetectionAt = 0;
       let mode = "photo";
       let cameraFacing = "environment";
       let nightVision = false;
@@ -656,6 +659,18 @@
         "2k": { width: 2560, height: 1440, label: "2K" },
         "4k": { width: 3840, height: 2160, label: "4K" }
       };
+      const faceModels = {
+        short: {
+          label: "BlazeFace short-range",
+          modelAssetPath: "https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite"
+        },
+        full: {
+          label: "BlazeFace full-range",
+          modelAssetPath: "https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_full_range/float16/1/blaze_face_full_range.tflite"
+        }
+      };
+      const faceRuntimeUrl = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.3/vision_bundle.mjs";
+      const faceWasmRoot = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.3/wasm";
 
       function setStatus(message, isError) {
         statusLine.textContent = message;
@@ -715,24 +730,21 @@
       }
 
       function updateFaceSupport() {
-        const supported = typeof window.FaceDetector === "function";
-        faceTrackingToggle.disabled = !supported;
-        faceModelSelect.disabled = !supported;
-        maxFacesSelect.disabled = !supported;
-        if (!supported) {
-          faceTrackingToggle.checked = false;
-          faceStatus.textContent = "This browser does not expose a native face detector. No model or video is sent anywhere.";
-        } else {
-          faceStatus.textContent = "Native on-device detection. Choose fast or accurate mode; no external model is downloaded.";
-        }
+        faceTrackingToggle.disabled = false;
+        faceModelSelect.disabled = false;
+        maxFacesSelect.disabled = false;
+        faceStatus.textContent = "On-device MediaPipe detection. Runtime and selected model download from Google on first use; frames stay local.";
       }
 
       function stopFaceTracking() {
         faceTrackingGeneration += 1;
-        if (faceDetectionTimer) window.clearTimeout(faceDetectionTimer);
+        if (faceDetectionTimer) window.cancelAnimationFrame(faceDetectionTimer);
         faceDetectionTimer = null;
+        if (faceDetector) faceDetector.close();
         faceDetector = null;
         previousFaceTracks = [];
+        lastFaceVideoTime = -1;
+        lastFaceDetectionAt = 0;
         const context = faceCanvas.getContext("2d");
         if (context) context.clearRect(0, 0, faceCanvas.width, faceCanvas.height);
         if (faceTrackingToggle.checked) {
@@ -769,8 +781,10 @@
         detections.forEach((detection) => {
           const box = detection.boundingBox;
           if (!box || !box.width || !box.height) return;
-          const centerX = box.x + box.width / 2;
-          const centerY = box.y + box.height / 2;
+          const boxX = box.originX === undefined ? box.x : box.originX;
+          const boxY = box.originY === undefined ? box.y : box.originY;
+          const centerX = boxX + box.width / 2;
+          const centerY = boxY + box.height / 2;
           let closest = null;
           let closestDistance = threshold;
           previousFaceTracks.forEach((previous) => {
@@ -788,8 +802,8 @@
             : currentValue;
           const track = {
             id: id,
-            x: smooth(closest && closest.x, box.x),
-            y: smooth(closest && closest.y, box.y),
+            x: smooth(closest && closest.x, boxX),
+            y: smooth(closest && closest.y, boxY),
             width: smooth(closest && closest.width, box.width),
             height: smooth(closest && closest.height, box.height),
             centerX: centerX,
@@ -816,53 +830,77 @@
         previousFaceTracks = tracks;
       }
 
-      function startFaceTracking() {
+      async function loadFaceVision() {
+        if (!faceVisionPromise) {
+          faceVisionPromise = (async () => {
+            const visionModule = await import(faceRuntimeUrl);
+            const vision = await visionModule.FilesetResolver.forVisionTasks(faceWasmRoot);
+            return { FaceDetector: visionModule.FaceDetector, vision: vision };
+          })().catch((error) => {
+            faceVisionPromise = null;
+            throw error;
+          });
+        }
+        return faceVisionPromise;
+      }
+
+      async function startFaceTracking() {
         stopFaceTracking();
         if (!faceTrackingToggle.checked) return;
         if (!stream) {
           faceStatus.textContent = "Face tracking will start when the camera is on.";
           return;
         }
-        if (typeof window.FaceDetector !== "function") {
-          faceTrackingToggle.checked = false;
-          faceStatus.textContent = "This browser does not expose a native face detector.";
-          return;
-        }
+        const generation = faceTrackingGeneration;
+        const model = faceModels[faceModelSelect.value] || faceModels.short;
+        faceStatus.textContent = `Loading ${model.label}. First use downloads the model and runtime; frames stay on-device.`;
         try {
-          faceDetector = new window.FaceDetector({
-            fastMode: faceModelSelect.value === "fast",
-            maxDetectedFaces: Number(maxFacesSelect.value)
+          const runtime = await loadFaceVision();
+          if (generation !== faceTrackingGeneration || !faceTrackingToggle.checked) return;
+          const detector = await runtime.FaceDetector.createFromOptions(runtime.vision, {
+            baseOptions: { modelAssetPath: model.modelAssetPath },
+            runningMode: "VIDEO",
+            minDetectionConfidence: .5,
+            minSuppressionThreshold: .3
           });
+          if (generation !== faceTrackingGeneration || !faceTrackingToggle.checked) {
+            detector.close();
+            return;
+          }
+          faceDetector = detector;
         } catch (error) {
+          if (generation !== faceTrackingGeneration) return;
           faceTrackingToggle.checked = false;
-          faceStatus.textContent = "The browser could not start its native face detector.";
+          stopFaceTracking();
+          faceStatus.textContent = `Could not load face tracking: ${error.message || "check the internet connection and try again."}`;
           return;
         }
 
         const detector = faceDetector;
-        const generation = faceTrackingGeneration;
-        faceStatus.textContent = "Starting local face detection…";
-        const detectFrame = async () => {
+        faceStatus.textContent = `${model.label} ready. Tracking runs locally.`;
+        lastFaceVideoTime = -1;
+        const detectFrame = () => {
           if (generation !== faceTrackingGeneration || !faceDetector || !stream) return;
-          if (video.readyState < 2) {
-            faceDetectionTimer = window.setTimeout(detectFrame, 180);
-            return;
-          }
           try {
-            const detections = await detector.detect(video);
-            if (generation !== faceTrackingGeneration) return;
-            drawFaceDetections(detections);
-            faceStatus.textContent = detections.length
-              ? `Tracking ${detections.length} face${detections.length === 1 ? "" : "s"} locally.`
-              : "Scanning locally; no faces detected.";
+            const timestamp = performance.now();
+            if (video.readyState >= 2 && video.currentTime !== lastFaceVideoTime && timestamp - lastFaceDetectionAt >= 120) {
+              lastFaceVideoTime = video.currentTime;
+              lastFaceDetectionAt = timestamp;
+              const results = detector.detectForVideo(video, timestamp);
+              const detections = (results.detections || []).slice(0, Number(maxFacesSelect.value));
+              drawFaceDetections(detections);
+              faceStatus.textContent = detections.length
+                ? `Tracking ${detections.length} face${detections.length === 1 ? "" : "s"} locally with ${model.label}.`
+                : `Scanning locally with ${model.label}; no faces detected.`;
+            }
           } catch (error) {
             if (generation !== faceTrackingGeneration) return;
             faceTrackingToggle.checked = false;
             stopFaceTracking();
-            faceStatus.textContent = "Native face detection stopped. This browser could not analyze the camera frames.";
+            faceStatus.textContent = `Face tracking stopped: ${error.message || "the model could not analyze this camera."}`;
             return;
           }
-          faceDetectionTimer = window.setTimeout(detectFrame, 150);
+          faceDetectionTimer = window.requestAnimationFrame(detectFrame);
         };
         detectFrame();
       }
