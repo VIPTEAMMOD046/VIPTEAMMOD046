@@ -991,8 +991,9 @@
       <p class="feature-description">Play, download, or share the latest video from this page. Remove clears the in-page copy only; it cannot delete a file already downloaded to your device.</p>
       <div class="feature-control wide" id="recordedVideoPanel">
         <p class="feature-status" id="recordedVideoStatus" role="status" aria-live="polite">Record a video to enable playback, download, sharing, and removal here.</p>
-        <video id="recordedVideoPlayer" controls playsinline preload="metadata" hidden></video>
+        <video id="recordedVideoPlayer" controls playsinline preload="none" hidden></video>
         <div class="feature-actions">
+          <button class="feature-button" id="playRecordedVideoButton" type="button" disabled>Play video</button>
           <button class="feature-button" id="downloadVideoFileButton" type="button" disabled>Download video</button>
           <button class="feature-button" id="shareVideoButton" type="button" disabled>Share video</button>
           <button class="feature-button danger" id="deleteVideoButton" type="button" disabled>Remove video here</button>
@@ -1236,6 +1237,7 @@
       const recordedVideoPanel = $("recordedVideoPanel");
       const recordedVideoStatus = $("recordedVideoStatus");
       const recordedVideoPlayer = $("recordedVideoPlayer");
+      const playRecordedVideoButton = $("playRecordedVideoButton");
       const downloadVideoFileButton = $("downloadVideoFileButton");
       const shareVideoButton = $("shareVideoButton");
       const deleteVideoButton = $("deleteVideoButton");
@@ -1847,6 +1849,7 @@
         recordedVideoPlayer.load();
         recordedVideoPlayer.hidden = true;
         recordedVideoStatus.textContent = "No video is available yet. Record a video to enable playback, download, sharing, and removal here.";
+        playRecordedVideoButton.disabled = true;
         downloadVideoFileButton.disabled = true;
         shareVideoButton.disabled = true;
         deleteVideoButton.disabled = true;
@@ -3098,9 +3101,8 @@
         downloadButton.disabled = false;
         if (blob.type.startsWith("video/")) {
           recordedVideoPanel.hidden = false;
-          recordedVideoStatus.textContent = "Video is ready to play, download, share, or remove from this page.";
-          recordedVideoPlayer.src = latestCaptureUrl;
-          recordedVideoPlayer.hidden = false;
+          recordedVideoStatus.textContent = "Video is ready. Tap Play to load the preview, or download or share it.";
+          playRecordedVideoButton.disabled = false;
           downloadVideoFileButton.disabled = false;
           shareVideoButton.disabled = false;
           deleteVideoButton.disabled = false;
@@ -3306,7 +3308,9 @@
             recorder.resume();
             recordingSegmentStartedAt = Date.now();
             lastRecordingFrameAt = 0;
-            recordingFrame = window.requestAnimationFrame(drawRecordingFrame);
+            if (recordingCanvas && recordingContext) {
+              recordingFrame = window.requestAnimationFrame(drawRecordingFrame);
+            }
             updateRecordingPauseUI(false);
             setStatus("Recording resumed. Tap hold to pause or the shutter to finish.", false);
             requestScreenWakeLock();
@@ -3367,22 +3371,37 @@
         if (!video.videoWidth || !video.videoHeight) {
           throw new Error("The camera is not ready yet.");
         }
-        if (typeof HTMLCanvasElement.prototype.captureStream !== "function") {
-          throw new Error("Filtered video recording is not supported in this browser.");
-        }
+        const cameraTrack = stream.getVideoTracks().find((track) => track.readyState === "live");
+        if (!cameraTrack) throw new Error("The live camera track is unavailable.");
         const quality = getSelectedQuality();
-        const scale = Math.min(1, quality.width / video.videoWidth, quality.height / video.videoHeight);
-        recordingCanvas = document.createElement("canvas");
-        recordingCanvas.width = Math.max(2, Math.floor(video.videoWidth * scale / 2) * 2);
-        recordingCanvas.height = Math.max(2, Math.floor(video.videoHeight * scale / 2) * 2);
-        recordingContext = recordingCanvas.getContext("2d");
-        if (!recordingContext) {
-          throw new Error("Could not prepare the video preview for recording.");
-        }
         recordingHadNightVision = hasVisualEffect();
-        lastRecordingFrameAt = 0;
-        drawRecordingFrame(performance.now());
-        recordingStream = recordingCanvas.captureStream(recordingFrameRate);
+        const canRecordCameraTrackDirectly = !recordingHadNightVision
+          && !slateToggle.checked
+          && cameraFacing === "environment"
+          && zoomLevel <= 1.001
+          && video.videoWidth <= quality.width
+          && video.videoHeight <= quality.height;
+        if (canRecordCameraTrackDirectly) {
+          recordingCanvas = null;
+          recordingContext = null;
+          recordingFrame = 0;
+          recordingStream = new MediaStream([cameraTrack.clone()]);
+        } else {
+          if (typeof HTMLCanvasElement.prototype.captureStream !== "function") {
+            throw new Error("Filtered video recording is not supported in this browser.");
+          }
+          const scale = Math.min(1, quality.width / video.videoWidth, quality.height / video.videoHeight);
+          recordingCanvas = document.createElement("canvas");
+          recordingCanvas.width = Math.max(2, Math.floor(video.videoWidth * scale / 2) * 2);
+          recordingCanvas.height = Math.max(2, Math.floor(video.videoHeight * scale / 2) * 2);
+          recordingContext = recordingCanvas.getContext("2d");
+          if (!recordingContext) {
+            throw new Error("Could not prepare the video preview for recording.");
+          }
+          lastRecordingFrameAt = 0;
+          drawRecordingFrame(performance.now());
+          recordingStream = recordingCanvas.captureStream(recordingFrameRate);
+        }
         if (!recordingStream.getVideoTracks().length) {
           throw new Error("Could not create a video recording stream.");
         }
@@ -3941,7 +3960,7 @@
           takeNumber: takeNumber
         };
         recordingSlate = slate;
-        const mimeType = ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"]
+        const mimeType = ["video/webm;codecs=vp8", "video/webm;codecs=vp9", "video/webm"]
           .find((type) => MediaRecorder.isTypeSupported(type));
         let recoveryTakeId = null;
         recoveryWriteError = null;
@@ -4016,6 +4035,7 @@
             const type = activeRecorder.mimeType || "video/webm";
             const extension = type.includes("mp4") ? "mp4" : "webm";
             const blob = new Blob(recordingChunks, { type });
+            recordingChunks = [];
             if (blob.size) {
               saveLatestCapture(blob, makeRecordingFilename(extension, slate));
               if (recordingError) {
@@ -4067,7 +4087,6 @@
                 setStatus("Video and separate audio are ready. Use the audio player or download button.", false);
               }
             }
-            recordingChunks = [];
             recorder = null;
             recordingSlate = null;
             currentRecoveryTakeId = null;
@@ -4321,6 +4340,21 @@
         if (!separateAudioBlob) return;
         cleanupSeparateAudioOutput();
         setStatus("Removed the audio copy from this page. Any file already downloaded to your device is unchanged.", false);
+      });
+      playRecordedVideoButton.addEventListener("click", async () => {
+        if (!latestCaptureUrl || !latestCaptureBlob || !latestCaptureBlob.type.startsWith("video/")) return;
+        if (recordedVideoPlayer.src !== latestCaptureUrl) {
+          recordedVideoPlayer.src = latestCaptureUrl;
+          recordedVideoPlayer.hidden = false;
+          recordedVideoPlayer.load();
+        }
+        recordedVideoStatus.textContent = "Loading video preview…";
+        try {
+          await recordedVideoPlayer.play();
+          recordedVideoStatus.textContent = "Playing recorded video.";
+        } catch (error) {
+          recordedVideoStatus.textContent = `Video preview could not start: ${error.message || "use the player controls to try again."}`;
+        }
       });
       downloadVideoFileButton.addEventListener("click", () => {
         if (!latestCaptureUrl || !latestCaptureBlob || !latestCaptureBlob.type.startsWith("video/")) return;
