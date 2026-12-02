@@ -783,6 +783,19 @@
         </label>
       </div>
     </section>
+    <section class="feature-panel two-column" aria-label="Saved control settings">
+      <div class="feature-heading">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M5 4h12l3 3v13H4V4z"/><path d="M8 4v6h8V4m-8 16v-6h8v6"/></svg>
+        Saved control settings
+      </div>
+      <p class="feature-description">Camera, video, photo, audio, effects, and film controls auto-save in this browser. Reset restores their defaults without deleting recordings, recovery files, or shot progress.</p>
+      <div class="feature-control wide">
+        <div class="feature-actions">
+          <button class="feature-button danger" id="resetAllSettingsButton" type="button">Reset all control settings</button>
+          <span class="feature-status" id="controlSettingsStatus" role="status" aria-live="polite">Control settings auto-save on this device.</span>
+        </div>
+      </div>
+    </section>
     <section class="settings-panel film-setup" aria-label="Short film production setup">
       <div class="settings-heading">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 7h11a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z"/><path d="m17 11 5-3v10l-5-3z"/></svg>
@@ -815,7 +828,7 @@
       <div class="toggle-row">
         <div class="toggle-copy">
           <strong>Record microphone audio</strong>
-          <span>Capture dialogue and room tone; reduce sound filtering when supported.</span>
+          <span>Capture dialogue and room tone; choose noise reduction below.</span>
         </div>
         <label class="switch" aria-label="Record microphone audio">
           <input id="audioToggle" type="checkbox" checked>
@@ -831,6 +844,14 @@
           <input id="separateAudioToggle" type="checkbox" checked>
           <span class="switch-track"></span>
         </label>
+      </div>
+      <div class="feature-control wide">
+        <label class="setting-label" for="audioNoiseReduction"><span>Microphone noise reduction</span></label>
+        <select class="setting-select" id="audioNoiseReduction">
+          <option value="off">Off · preserve room tone</option>
+          <option value="browser">Browser noise suppression</option>
+        </select>
+        <p class="feature-status" id="audioNoiseReductionHelp">Choose before starting the camera. This affects sound in both the video and separate audio; suppression may soften whispers and quiet effects.</p>
       </div>
       <div class="toggle-row">
         <div class="toggle-copy">
@@ -932,7 +953,7 @@
       </div>
     </section>
 
-    <section class="feature-panel two-column" aria-label="Live microphone level monitor">
+    <section class="feature-panel two-column" aria-label="Live microphone monitor and saved audio">
       <div class="feature-heading">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0m-7 7v3m-4 0h8"/></svg>
         Live audio monitor
@@ -950,8 +971,8 @@
         <div class="recovery-progress" aria-hidden="true"><span id="audioPeakHold" style="width:0%"></span></div>
         <p class="audio-help" id="audioMonitorHelp">The meter analyzes microphone levels locally and does not play audio back. Enable “Record microphone audio” before starting the camera.</p>
       </div>
-      <div class="feature-control wide" id="recordedAudioPanel" hidden>
-        <p class="feature-status" id="recordedAudioStatus" role="status" aria-live="polite">A separate audio file will appear here after recording.</p>
+      <div class="feature-control wide" id="recordedAudioPanel">
+        <p class="feature-status" id="recordedAudioStatus" role="status" aria-live="polite">After a new video take, its separate audio appears here. Keep microphone audio and separate audio enabled.</p>
         <audio id="recordedAudioPlayer" controls preload="none" hidden></audio>
         <div class="feature-actions">
           <button class="feature-button" id="downloadAudioButton" type="button" disabled>Download separate audio</button>
@@ -968,8 +989,8 @@
         Latest recorded video
       </div>
       <p class="feature-description">Play, download, or share the latest video from this page. Remove clears the in-page copy only; it cannot delete a file already downloaded to your device.</p>
-      <div class="feature-control wide" id="recordedVideoPanel" hidden>
-        <p class="feature-status" id="recordedVideoStatus" role="status" aria-live="polite">No video is available in this page.</p>
+      <div class="feature-control wide" id="recordedVideoPanel">
+        <p class="feature-status" id="recordedVideoStatus" role="status" aria-live="polite">Record a video to enable playback, download, sharing, and removal here.</p>
         <video id="recordedVideoPlayer" controls playsinline preload="metadata" hidden></video>
         <div class="feature-actions">
           <button class="feature-button" id="downloadVideoFileButton" type="button" disabled>Download video</button>
@@ -1133,6 +1154,8 @@
       const authRetryButton = $("authRetryButton");
       const authStatus = $("authStatus");
       const cameraApp = $("cameraApp");
+      const resetAllSettingsButton = $("resetAllSettingsButton");
+      const controlSettingsStatus = $("controlSettingsStatus");
       const authUserLabel = $("authUserLabel");
       const signOutButton = $("signOutButton");
       const stage = $("stage");
@@ -1167,6 +1190,8 @@
       const shotSelect = $("shotSelect");
       const audioToggle = $("audioToggle");
       const separateAudioToggle = $("separateAudioToggle");
+      const audioNoiseReduction = $("audioNoiseReduction");
+      const audioNoiseReductionHelp = $("audioNoiseReductionHelp");
       const slateToggle = $("slateToggle");
       const sceneHud = $("sceneHud");
       const sceneTip = $("sceneTip");
@@ -1247,6 +1272,9 @@
       const clearRecoveryButton = $("clearRecoveryButton");
 
       let stream = null;
+      const controlSettingsStorageKey = "fieldlight-control-settings-v1";
+      let controlSettingsSaveTimer = 0;
+      let isResettingControlSettings = false;
       let firebaseAuth = null;
       let firebaseAuthUser = null;
       let recorder = null;
@@ -1787,6 +1815,7 @@
         updateNightLook();
         nightButton.setAttribute("aria-pressed", String(enabled));
         nightToggle.checked = enabled;
+        scheduleControlSettingsSave();
         const recordingActive = recorder && (recorder.state === "recording" || recorder.state === "paused");
         if (hasVisualEffect() && recordingActive) recordingHadNightVision = true;
         setStatus(hasVisualEffect()
@@ -1797,6 +1826,7 @@
       function setMode(nextMode) {
         if (recorder && (recorder.state === "recording" || recorder.state === "paused")) return;
         mode = nextMode;
+        scheduleControlSettingsSave();
         const isPhoto = mode === "photo";
         photoModeButton.setAttribute("aria-pressed", String(isPhoto));
         videoModeButton.setAttribute("aria-pressed", String(!isPhoto));
@@ -1816,8 +1846,7 @@
         recordedVideoPlayer.removeAttribute("src");
         recordedVideoPlayer.load();
         recordedVideoPlayer.hidden = true;
-        recordedVideoPanel.hidden = true;
-        recordedVideoStatus.textContent = "No video is available in this page.";
+        recordedVideoStatus.textContent = "No video is available yet. Record a video to enable playback, download, sharing, and removal here.";
         downloadVideoFileButton.disabled = true;
         shareVideoButton.disabled = true;
         deleteVideoButton.disabled = true;
@@ -1891,6 +1920,164 @@
         const checked = sceneShotChecklist.querySelectorAll('input[type="checkbox"]:checked').length;
         const percent = total ? Math.round(checked / total * 100) : 0;
         shotProgress.textContent = `${checked} / ${total} shots · ${percent}%`;
+      }
+
+      function getControlSettingsElements() {
+        return Array.from(cameraApp.querySelectorAll(
+          "select, input[type='checkbox'], input[type='range'], input[type='number']"
+        )).filter((control) => control.id && !control.closest("#sceneShotChecklist"));
+      }
+
+      function isControlSettingsElement(element) {
+        return element instanceof HTMLElement
+          && Boolean(element.id)
+          && !element.closest("#sceneShotChecklist")
+          && element.matches("select, input[type='checkbox'], input[type='range'], input[type='number']");
+      }
+
+      function saveControlSettings() {
+        if (controlSettingsSaveTimer) window.clearTimeout(controlSettingsSaveTimer);
+        controlSettingsSaveTimer = 0;
+        const controls = {};
+        getControlSettingsElements().forEach((control) => {
+          controls[control.id] = control instanceof HTMLInputElement && control.type === "checkbox"
+            ? control.checked
+            : control.value;
+        });
+        const saved = {
+          version: 1,
+          mode: mode,
+          cameraFacing: cameraFacing,
+          controls: controls
+        };
+        try {
+          localStorage.setItem(controlSettingsStorageKey, JSON.stringify(saved));
+          controlSettingsStatus.textContent = "Control settings saved automatically on this device.";
+          controlSettingsStatus.classList.remove("error");
+        } catch (error) {
+          controlSettingsStatus.textContent = `Could not save control settings: ${error.message || "local storage is unavailable."}`;
+          controlSettingsStatus.classList.add("error");
+        }
+      }
+
+      function scheduleControlSettingsSave() {
+        controlSettingsStatus.textContent = "Saving control settings…";
+        controlSettingsStatus.classList.remove("error");
+        if (controlSettingsSaveTimer) window.clearTimeout(controlSettingsSaveTimer);
+        controlSettingsSaveTimer = window.setTimeout(saveControlSettings, 250);
+      }
+
+      function loadControlSettings() {
+        let serialized;
+        try {
+          serialized = localStorage.getItem(controlSettingsStorageKey);
+        } catch (error) {
+          controlSettingsStatus.textContent = `Could not load control settings: ${error.message || "local storage is unavailable."}`;
+          controlSettingsStatus.classList.add("error");
+          return;
+        }
+        if (!serialized) {
+          controlSettingsStatus.textContent = "Default controls active. Changes auto-save on this device.";
+          return;
+        }
+
+        let saved;
+        try {
+          saved = JSON.parse(serialized);
+        } catch (error) {
+          controlSettingsStatus.textContent = `Saved control settings are invalid: ${error.message || "could not parse the saved data."}`;
+          controlSettingsStatus.classList.add("error");
+          return;
+        }
+        if (!saved || typeof saved !== "object" || Array.isArray(saved)
+          || saved.version !== 1 || !saved.controls
+          || typeof saved.controls !== "object" || Array.isArray(saved.controls)) {
+          controlSettingsStatus.textContent = "Saved control settings use an unsupported format; defaults are active.";
+          controlSettingsStatus.classList.add("error");
+          return;
+        }
+
+        let invalidValues = 0;
+        getControlSettingsElements().forEach((control) => {
+          if (!Object.prototype.hasOwnProperty.call(saved.controls, control.id)) return;
+          const value = saved.controls[control.id];
+          if (control instanceof HTMLInputElement && control.type === "checkbox") {
+            if (typeof value !== "boolean") {
+              invalidValues += 1;
+              return;
+            }
+            control.checked = value;
+            return;
+          }
+          if (control instanceof HTMLSelectElement) {
+            const hasOption = Array.from(control.options).some((option) => option.value === value);
+            if (typeof value !== "string" || !hasOption) {
+              invalidValues += 1;
+              return;
+            }
+            control.value = value;
+            return;
+          }
+          const number = Number(value);
+          if (typeof value !== "string" || value.trim() === "" || !Number.isFinite(number)) {
+            invalidValues += 1;
+            return;
+          }
+          const minimum = control.min === "" ? -Infinity : Number(control.min);
+          const maximum = control.max === "" ? Infinity : Number(control.max);
+          control.value = String(Math.max(minimum, Math.min(maximum, number)));
+        });
+        if (saved.mode === "photo" || saved.mode === "video") mode = saved.mode;
+        else invalidValues += 1;
+        if (saved.cameraFacing === "environment" || saved.cameraFacing === "user") cameraFacing = saved.cameraFacing;
+        else invalidValues += 1;
+        controlSettingsStatus.textContent = invalidValues
+          ? `Settings restored; ${invalidValues} invalid saved value(s) were ignored.`
+          : "Saved control settings restored from this device.";
+        controlSettingsStatus.classList.toggle("error", invalidValues > 0);
+      }
+
+      async function resetAllControlSettings() {
+        if (recorder && (recorder.state === "recording" || recorder.state === "paused")) {
+          setStatus("Stop and save the current recording before resetting all controls.", true);
+          return;
+        }
+        const activeVideoTrack = getVideoTrack();
+        if (stream && activeVideoTrack && activeVideoTrack.readyState === "live") {
+          setStatus("Stop the camera before resetting all controls so microphone and camera defaults apply safely.", true);
+          return;
+        }
+        isResettingControlSettings = true;
+        try {
+          getControlSettingsElements().forEach((control) => {
+            if (control instanceof HTMLInputElement && control.type === "checkbox") {
+              control.checked = control.defaultChecked;
+            } else if (control instanceof HTMLSelectElement) {
+              const defaultOption = Array.from(control.options).find((option) => option.defaultSelected);
+              control.value = defaultOption ? defaultOption.value : (control.options[0] ? control.options[0].value : "");
+            } else {
+              control.value = control.defaultValue;
+            }
+            control.dispatchEvent(new Event("input", { bubbles: true }));
+            control.dispatchEvent(new Event("change", { bubbles: true }));
+          });
+        } finally {
+          isResettingControlSettings = false;
+        }
+        mode = "photo";
+        cameraFacing = "environment";
+        setMode("photo");
+        stage.classList.toggle("show-grid", gridToggle.checked);
+        setNightVision(nightToggle.checked);
+        updatePhotoSettings();
+        updateFilmSetup();
+        updateFaceSupport();
+        updateAudioNoiseReductionHelp();
+        updateSeparateAudioPrompt();
+        syncSeparateAudioToggle();
+        updateAdvancedCameraControls();
+        saveControlSettings();
+        setStatus("All camera and film controls were reset and saved to their defaults.", false);
       }
 
       function persistShotChecklist() {
@@ -1979,6 +2166,30 @@
       function updateAudioMonitorMessage(message, isError) {
         audioMonitorStatus.textContent = message;
         audioMonitorStatus.classList.toggle("error", Boolean(isError));
+      }
+
+      function updateAudioNoiseReductionHelp() {
+        if (!audioToggle.checked) {
+          audioNoiseReductionHelp.textContent = "Microphone recording is off. Enable it before starting the camera to use noise reduction.";
+          return;
+        }
+        const microphoneTrack = stream && stream.getAudioTracks()[0];
+        if (!microphoneTrack) {
+          audioNoiseReductionHelp.textContent = audioNoiseReduction.value === "browser"
+            ? "Browser noise suppression will be requested for the next camera start. It affects sound in the video and separate audio, but may soften whispers and quiet effects."
+            : "Noise suppression is off for the next camera start to preserve room tone and quiet effects.";
+          return;
+        }
+        const settings = microphoneTrack.getSettings ? microphoneTrack.getSettings() : {};
+        if (settings.noiseSuppression === true) {
+          audioNoiseReductionHelp.textContent = "Browser noise suppression is active for both video sound and separate audio. It can also soften whispers and quiet effects.";
+        } else if (audioNoiseReduction.value === "browser") {
+          audioNoiseReductionHelp.textContent = settings.noiseSuppression === false
+            ? "Noise suppression was requested, but this browser or microphone did not enable it. Both recordings use the microphone's available audio."
+            : "Noise suppression was requested; this browser does not report whether it was enabled. It affects both video sound and separate audio when supported.";
+        } else {
+          audioNoiseReductionHelp.textContent = "Noise suppression is off. Both recordings preserve the microphone's natural room tone.";
+        }
       }
 
       function resetAudioMeterDisplay() {
@@ -2607,6 +2818,7 @@
           resetResults.push(await setAutofocus(true, false));
         }
         updateAdvancedCameraControls();
+        scheduleControlSettingsSave();
         if (resetResults.some((result) => result === false)) {
           setStatus("Some camera controls could not be reset; the camera may not support every automatic mode.", true);
           return;
@@ -2688,6 +2900,8 @@
         torchButton.disabled = true;
         autoFocusToggle.disabled = true;
         audioToggle.disabled = false;
+        audioNoiseReduction.disabled = false;
+        updateAudioNoiseReductionHelp();
         syncSeparateAudioToggle();
         torchOn = false;
         torchButton.setAttribute("aria-pressed", "false");
@@ -2709,13 +2923,15 @@
         stopStream();
         startButton.disabled = true;
         overlayStartButton.disabled = true;
+        audioToggle.disabled = true;
+        audioNoiseReduction.disabled = true;
         setStatus("Waiting for camera permission…", false);
         try {
           stream = await navigator.mediaDevices.getUserMedia({
             audio: audioToggle.checked
               ? {
                   echoCancellation: { ideal: false },
-                  noiseSuppression: { ideal: false },
+                  noiseSuppression: { ideal: audioNoiseReduction.value === "browser" },
                   autoGainControl: { ideal: false }
                 }
               : false,
@@ -2726,6 +2942,7 @@
               frameRate: { ideal: 30 }
             }
           });
+          updateAudioNoiseReductionHelp();
           const activeStream = stream;
           const cameraTrack = getVideoTrack();
           if (!cameraTrack) throw new Error("No video track was provided by the camera.");
@@ -2761,6 +2978,7 @@
           await startAudioMeter();
           await setAutofocus(autoFocusToggle.checked, false);
           audioToggle.disabled = true;
+          audioNoiseReduction.disabled = true;
           const qualityStatus = getQualityStatus();
           setStatus(audioToggle.checked
             ? `${qualityStatus} Microphone audio is on.`
@@ -2853,6 +3071,7 @@
 
       async function switchCamera() {
         cameraFacing = cameraFacing === "environment" ? "user" : "environment";
+        scheduleControlSettingsSave();
         zoomLevel = 1;
         video.style.transform = "";
         faceCanvas.style.transform = "";
@@ -3560,6 +3779,15 @@
         if (lock) lock.release().catch(() => {});
       }
 
+      function updateSeparateAudioPrompt() {
+        recordedAudioStatus.textContent = !audioToggle.checked
+          ? "Microphone recording is off. Enable both microphone audio and separate audio before the next take."
+          : !separateAudioToggle.checked
+            ? "Separate audio is off. Enable “Save a separate audio file” before the next video take."
+            : "No separate audio file yet. Record a new video with both audio options enabled.";
+        recordedAudioStatus.classList.remove("error");
+      }
+
       function cleanupSeparateAudioOutput() {
         if (separateAudioUrl) URL.revokeObjectURL(separateAudioUrl);
         separateAudioUrl = null;
@@ -3572,9 +3800,7 @@
         downloadAudioButton.disabled = true;
         shareAudioButton.disabled = true;
         deleteAudioButton.disabled = true;
-        recordedAudioPanel.hidden = true;
-        recordedAudioStatus.textContent = "A separate audio file will appear here after recording.";
-        recordedAudioStatus.classList.remove("error");
+        updateSeparateAudioPrompt();
       }
 
       function syncSeparateAudioToggle() {
@@ -3584,7 +3810,14 @@
       }
 
       function startSeparateAudioRecording(slate) {
-        if (!separateAudioToggle.checked || !audioToggle.checked) return Promise.resolve(null);
+        if (!separateAudioToggle.checked || !audioToggle.checked) {
+          recordedAudioPanel.hidden = false;
+          recordedAudioStatus.textContent = audioToggle.checked
+            ? "Separate audio is off. Enable “Save a separate audio file” before the next video take."
+            : "Microphone recording is off. Enable both microphone audio and separate audio before the next take.";
+          recordedAudioStatus.classList.remove("error");
+          return Promise.resolve(null);
+        }
 
         cleanupSeparateAudioOutput();
         recordedAudioPanel.hidden = false;
@@ -3981,9 +4214,15 @@
       recordingQualitySelect.addEventListener("change", applySelectedQuality);
       audioToggle.addEventListener("change", () => {
         syncSeparateAudioToggle();
+        if (!separateAudioBlob) updateSeparateAudioPrompt();
+        updateAudioNoiseReductionHelp();
         updateAudioMonitorMessage(audioToggle.checked
           ? "Microphone audio will be monitored after the camera starts."
           : "Microphone monitor is off.", false);
+      });
+      audioNoiseReduction.addEventListener("change", updateAudioNoiseReductionHelp);
+      separateAudioToggle.addEventListener("change", () => {
+        if (!separateAudioBlob) updateSeparateAudioPrompt();
       });
       photoFormatSelect.addEventListener("change", updatePhotoSettings);
       photoAspectSelect.addEventListener("change", updatePhotoSettings);
@@ -4113,6 +4352,15 @@
       gridToggle.addEventListener("change", () => {
         stage.classList.toggle("show-grid", gridToggle.checked);
       });
+      cameraApp.addEventListener("input", (event) => {
+        if (isResettingControlSettings || !isControlSettingsElement(event.target)) return;
+        scheduleControlSettingsSave();
+      });
+      cameraApp.addEventListener("change", (event) => {
+        if (isResettingControlSettings || !isControlSettingsElement(event.target)) return;
+        saveControlSettings();
+      });
+      resetAllSettingsButton.addEventListener("click", resetAllControlSettings);
       document.addEventListener("visibilitychange", () => {
         if (document.visibilityState !== "visible") return;
         const cameraTrack = getVideoTrack();
@@ -4139,9 +4387,14 @@
         event.preventDefault();
         event.returnValue = "";
       });
+      loadControlSettings();
+      setMode(mode);
+      setNightVision(nightToggle.checked);
+      stage.classList.toggle("show-grid", gridToggle.checked);
       loadShotChecklist();
       updatePhotoSettings();
       resetAudioMeterDisplay();
+      updateAudioNoiseReductionHelp();
       updateAudioMonitorMessage(audioToggle.checked
         ? "Microphone monitor will start with the camera."
         : "Microphone monitor is off.", false);
