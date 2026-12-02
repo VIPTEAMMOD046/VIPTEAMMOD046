@@ -725,7 +725,18 @@
           <option value="2k">2K / 1440p · QHD</option>
           <option value="4k">4K / 2160p · Ultra HD</option>
         </select>
-        <small class="setting-help">Choose before starting the camera. Changes while live apply after restarting the camera; unsupported sizes use the camera's maximum.</small>
+        <small class="setting-help">Choose before starting the camera. Changes while live apply after restarting. 2K/4K with effects is demanding; use 1080p or disable effects for smoother processed recording.</small>
+      </div>
+      <div>
+        <label class="setting-label" for="recordingFrameRate"><span>Video frame rate</span></label>
+        <select class="setting-select" id="recordingFrameRate">
+          <option value="24">24 fps · cinema</option>
+          <option value="30" selected>30 fps · smooth</option>
+          <option value="60">60 fps</option>
+          <option value="90">90 fps · high speed</option>
+          <option value="120">120 fps · high speed</option>
+        </select>
+        <small class="setting-help" id="recordingFrameRateHelp" role="status" aria-live="polite">Camera and browser limits vary. 90/120 fps needs a compatible camera and works best without effects or overlays.</small>
       </div>
       <div class="toggle-row">
         <div class="toggle-copy">
@@ -1184,6 +1195,8 @@
       const zoomValue = $("zoomValue");
       const photoTimerSelect = $("photoTimer");
       const recordingQualitySelect = $("recordingQuality");
+      const recordingFrameRateSelect = $("recordingFrameRate");
+      const recordingFrameRateHelp = $("recordingFrameRateHelp");
       const gridToggle = $("gridToggle");
       const autoFocusToggle = $("autoFocusToggle");
       const focusHelp = $("focusHelp");
@@ -1292,7 +1305,9 @@
       let recordingCanvas = null;
       let recordingContext = null;
       let recordingFrame = 0;
+      let recordingFrameCallbackKind = "";
       let lastRecordingFrameAt = 0;
+      let slowRecordingFrames = 0;
       let recordingChunks = [];
       let recordingSlate = null;
       const takeCounts = new Map();
@@ -1339,7 +1354,11 @@
       let recoveryWriteChain = Promise.resolve();
       let shotChecklistState = {};
       let recoveryRefreshTimer = null;
-      const recordingFrameRate = 24;
+      let recordingFrameRate = 30;
+      let activeRecordingRequestedFrameRate = 30;
+      let activeRecordingUsesCanvas = false;
+      let activeCameraRequestedFrameRate = 30;
+      let activeCameraCaptureFrameRate = 30;
       const sceneTips = {
         "01": "Scene 01: Start with a wide hall shot, then hold on the locked door.",
         "02": "Scene 02: Frame the latch close; leave quiet room tone around each knock and whisper.",
@@ -2073,6 +2092,7 @@
         stage.classList.toggle("show-grid", gridToggle.checked);
         setNightVision(nightToggle.checked);
         updatePhotoSettings();
+        updateFrameRateHelp(false);
         updateFilmSetup();
         updateFaceSupport();
         updateAudioNoiseReductionHelp();
@@ -2309,10 +2329,60 @@
         return qualityProfiles[recordingQualitySelect.value] || qualityProfiles["1080p"];
       }
 
+      function getSelectedFrameRate() {
+        const frameRate = Number(recordingFrameRateSelect.value);
+        return [24, 30, 60, 90, 120].includes(frameRate) ? frameRate : 30;
+      }
+
+      function getTrackFrameRate(track) {
+        if (!track || !track.getSettings) return null;
+        const frameRate = Number(track.getSettings().frameRate);
+        return Number.isFinite(frameRate) && frameRate > 0 ? Math.round(frameRate) : null;
+      }
+
+      function getProcessedFrameRateLimit(quality) {
+        if (quality.width >= 3840) return 24;
+        if (quality.width >= 2560) return 30;
+        return 60;
+      }
+
+      function getCameraCaptureFrameRate(requestedFrameRate) {
+        const requiresProcessing = hasVisualEffect()
+          || slateToggle.checked
+          || cameraFacing === "user"
+          || Number(zoomSlider.value) > 1.001;
+        return requiresProcessing
+          ? Math.min(requestedFrameRate, getProcessedFrameRateLimit(getSelectedQuality()))
+          : requestedFrameRate;
+      }
+
+      function updateFrameRateHelp(isRecording) {
+        const requestedFrameRate = getSelectedFrameRate();
+        if (isRecording) {
+          if (activeRecordingUsesCanvas) {
+            recordingFrameRateHelp.textContent = `Processed recording is limited to about ${recordingFrameRate} fps (${activeRecordingRequestedFrameRate} requested) to reduce dropped frames. For 90/120 fps, use the rear camera with effects, zoom, and slate off, and choose a quality the camera can provide natively.`;
+          } else {
+            recordingFrameRateHelp.textContent = `Recording from the camera track at up to ${recordingFrameRate} fps (${activeRecordingRequestedFrameRate} requested). Actual sustained speed depends on the camera and browser encoder.`;
+          }
+          return;
+        }
+        const trackFrameRate = getTrackFrameRate(getVideoTrack());
+        if (!trackFrameRate) {
+          recordingFrameRateHelp.textContent = `Requests ${requestedFrameRate} fps when the camera starts. 90/120 fps needs compatible camera hardware and works best without effects or overlays.`;
+        } else if (requestedFrameRate !== activeCameraRequestedFrameRate) {
+          recordingFrameRateHelp.textContent = `Camera currently delivers about ${trackFrameRate} fps. ${requestedFrameRate} fps is requested after restarting the camera.`;
+        } else if (activeCameraCaptureFrameRate < activeCameraRequestedFrameRate) {
+          recordingFrameRateHelp.textContent = `Camera request is limited to ${activeCameraCaptureFrameRate} fps for processed capture at this quality. Disable effects, zoom, and slate, then restart the camera for higher rates. Actual camera rate: about ${trackFrameRate} fps.`;
+        } else {
+          recordingFrameRateHelp.textContent = `Camera delivers about ${trackFrameRate} fps for the ${activeCameraRequestedFrameRate} fps request. The camera or browser may limit the available rate.`;
+        }
+      }
+
       function updateResolutionDisplay() {
         if (video.videoWidth && video.videoHeight) {
           resolutionChip.textContent = `${video.videoWidth} × ${video.videoHeight}`;
           updatePhotoSettings();
+          updateFrameRateHelp(false);
         }
       }
 
@@ -2874,6 +2944,15 @@
         setStatus(`${quality.label} selected for the next camera start.${currentResolution} Restart the camera to request a different resolution.`, false);
       }
 
+      function applySelectedFrameRate() {
+        const requestedFrameRate = getSelectedFrameRate();
+        const trackFrameRate = getTrackFrameRate(getVideoTrack());
+        updateFrameRateHelp(false);
+        setStatus(trackFrameRate
+          ? `${requestedFrameRate} fps selected for the next camera start. The live camera is currently delivering about ${trackFrameRate} fps.`
+          : `${requestedFrameRate} fps selected for the next camera start.`, false);
+      }
+
       function stopStream() {
         stopFaceTracking();
         stopAudioMeter();
@@ -2895,6 +2974,7 @@
           stream = null;
         }
         video.srcObject = null;
+        updateFrameRateHelp(false);
         stage.classList.remove("is-live", "is-mirrored");
         $("liveText").textContent = "CAMERA OFF";
         resolutionChip.textContent = "--";
@@ -2929,6 +3009,8 @@
         audioToggle.disabled = true;
         audioNoiseReduction.disabled = true;
         setStatus("Waiting for camera permission…", false);
+        const requestedFrameRate = getSelectedFrameRate();
+        const cameraCaptureFrameRate = getCameraCaptureFrameRate(requestedFrameRate);
         try {
           stream = await navigator.mediaDevices.getUserMedia({
             audio: audioToggle.checked
@@ -2942,9 +3024,11 @@
               facingMode: { ideal: cameraFacing },
               width: { ideal: getSelectedQuality().width },
               height: { ideal: getSelectedQuality().height },
-              frameRate: { ideal: 30 }
+              frameRate: { ideal: cameraCaptureFrameRate }
             }
           });
+          activeCameraRequestedFrameRate = requestedFrameRate;
+          activeCameraCaptureFrameRate = cameraCaptureFrameRate;
           updateAudioNoiseReductionHelp();
           const activeStream = stream;
           const cameraTrack = getVideoTrack();
@@ -3298,8 +3382,8 @@
             recorder.pause();
             recordingElapsedMs += Date.now() - recordingSegmentStartedAt;
             recordingSegmentStartedAt = 0;
-            if (recordingFrame) window.cancelAnimationFrame(recordingFrame);
-            recordingFrame = 0;
+            cancelRecordingFrame();
+            slowRecordingFrames = 0;
             updateRecordingPauseUI(true);
             releaseScreenWakeLock();
             setStatus("Recording paused. Resume to continue this same take, or stop to save it.", false);
@@ -3308,8 +3392,9 @@
             recorder.resume();
             recordingSegmentStartedAt = Date.now();
             lastRecordingFrameAt = 0;
+            slowRecordingFrames = 0;
             if (recordingCanvas && recordingContext) {
-              recordingFrame = window.requestAnimationFrame(drawRecordingFrame);
+              scheduleRecordingFrame();
             }
             updateRecordingPauseUI(false);
             setStatus("Recording resumed. Tap hold to pause or the shutter to finish.", false);
@@ -3320,10 +3405,33 @@
         }
       }
 
+      function scheduleRecordingFrame() {
+        if (!recordingCanvas || !recordingContext) return;
+        if (typeof video.requestVideoFrameCallback === "function") {
+          recordingFrameCallbackKind = "video";
+          recordingFrame = video.requestVideoFrameCallback(drawRecordingFrame);
+        } else {
+          recordingFrameCallbackKind = "animation";
+          recordingFrame = window.requestAnimationFrame(drawRecordingFrame);
+        }
+      }
+
+      function cancelRecordingFrame() {
+        if (!recordingFrame) return;
+        if (recordingFrameCallbackKind === "video" && typeof video.cancelVideoFrameCallback === "function") {
+          video.cancelVideoFrameCallback(recordingFrame);
+        } else {
+          window.cancelAnimationFrame(recordingFrame);
+        }
+        recordingFrame = 0;
+        recordingFrameCallbackKind = "";
+      }
+
       function drawRecordingFrame(timestamp) {
         if (!recordingCanvas || !recordingContext) return;
-        recordingFrame = window.requestAnimationFrame(drawRecordingFrame);
+        scheduleRecordingFrame();
         if (!video.videoWidth || !video.videoHeight || timestamp - lastRecordingFrameAt < 1000 / recordingFrameRate) return;
+        const renderStartedAt = performance.now();
         lastRecordingFrameAt = timestamp;
         const width = recordingCanvas.width;
         const height = recordingCanvas.height;
@@ -3365,6 +3473,17 @@
           recordingContext.fillText(`TAKE ${String(recordingSlate.takeNumber).padStart(2, "0")} · ${recordingSlate.shot}`, margin + 12, panelTop + 10 + fontSize, panelWidth - 24);
           recordingContext.restore();
         }
+        const frameBudget = 1000 / recordingFrameRate;
+        slowRecordingFrames = performance.now() - renderStartedAt > frameBudget * .85
+          ? slowRecordingFrames + 1
+          : 0;
+        if (recordingFrameRate > 15 && slowRecordingFrames >= 3) {
+          recordingFrameRate = recordingFrameRate > 60
+            ? 60
+            : recordingFrameRate > 30 ? 30 : recordingFrameRate > 24 ? 24 : 15;
+          slowRecordingFrames = 0;
+          updateFrameRateHelp(true);
+        }
       }
 
       function createRecordingStream() {
@@ -3374,6 +3493,9 @@
         const cameraTrack = stream.getVideoTracks().find((track) => track.readyState === "live");
         if (!cameraTrack) throw new Error("The live camera track is unavailable.");
         const quality = getSelectedQuality();
+        const requestedFrameRate = getSelectedFrameRate();
+        activeRecordingRequestedFrameRate = requestedFrameRate;
+        const cameraFrameRate = getTrackFrameRate(cameraTrack);
         recordingHadNightVision = hasVisualEffect();
         const canRecordCameraTrackDirectly = !recordingHadNightVision
           && !slateToggle.checked
@@ -3385,11 +3507,21 @@
           recordingCanvas = null;
           recordingContext = null;
           recordingFrame = 0;
-          recordingStream = new MediaStream([cameraTrack.clone()]);
+          recordingFrameCallbackKind = "";
+          activeRecordingUsesCanvas = false;
+          const directVideoTrack = cameraTrack.clone();
+          recordingFrameRate = getTrackFrameRate(directVideoTrack) || cameraFrameRate || requestedFrameRate;
+          recordingStream = new MediaStream([directVideoTrack]);
         } else {
           if (typeof HTMLCanvasElement.prototype.captureStream !== "function") {
             throw new Error("Filtered video recording is not supported in this browser.");
           }
+          activeRecordingUsesCanvas = true;
+          recordingFrameRate = Math.min(
+            requestedFrameRate,
+            cameraFrameRate || requestedFrameRate,
+            getProcessedFrameRateLimit(quality)
+          );
           const scale = Math.min(1, quality.width / video.videoWidth, quality.height / video.videoHeight);
           recordingCanvas = document.createElement("canvas");
           recordingCanvas.width = Math.max(2, Math.floor(video.videoWidth * scale / 2) * 2);
@@ -3398,10 +3530,12 @@
           if (!recordingContext) {
             throw new Error("Could not prepare the video preview for recording.");
           }
+          slowRecordingFrames = 0;
           lastRecordingFrameAt = 0;
           drawRecordingFrame(performance.now());
           recordingStream = recordingCanvas.captureStream(recordingFrameRate);
         }
+        updateFrameRateHelp(true);
         if (!recordingStream.getVideoTracks().length) {
           throw new Error("Could not create a video recording stream.");
         }
@@ -3416,8 +3550,7 @@
       }
 
       function releaseRecordingStream() {
-        if (recordingFrame) window.cancelAnimationFrame(recordingFrame);
-        recordingFrame = 0;
+        cancelRecordingFrame();
         if (recordingStream) {
           recordingStream.getTracks().forEach((track) => track.stop());
           recordingStream = null;
@@ -3425,6 +3558,8 @@
         recordingCanvas = null;
         recordingContext = null;
         lastRecordingFrameAt = 0;
+        slowRecordingFrames = 0;
+        activeRecordingUsesCanvas = false;
       }
 
       function formatBytes(bytes) {
@@ -3945,6 +4080,7 @@
           setStatus("Video recording is not supported in this browser.", true);
           return;
         }
+        let resumeFaceTrackingAfterRecording = false;
         recordingFinalizing = true;
         syncSeparateAudioToggle();
         captureButton.disabled = true;
@@ -3983,6 +4119,12 @@
         }
         try {
           const outputStream = createRecordingStream();
+          resumeFaceTrackingAfterRecording = faceTrackingToggle.checked;
+          if (resumeFaceTrackingAfterRecording) {
+            stopFaceTracking();
+            faceStatus.textContent = "Face tracking paused during recording to reduce camera load; it will resume after the take.";
+          }
+          faceTrackingToggle.disabled = true;
           const activeRecorder = mimeType
             ? new MediaRecorder(outputStream, { mimeType })
             : new MediaRecorder(outputStream);
@@ -4106,6 +4248,7 @@
             photoModeButton.disabled = false;
             videoModeButton.disabled = false;
             recordingQualitySelect.disabled = false;
+            recordingFrameRateSelect.disabled = false;
             sceneSelect.disabled = false;
             shotSelect.disabled = false;
             slateToggle.disabled = false;
@@ -4115,7 +4258,10 @@
             clearRecoveryButton.disabled = false;
             captureButton.disabled = !stream;
             switchCameraButton.disabled = !stream;
+            faceTrackingToggle.disabled = false;
+            updateFrameRateHelp(false);
             updateFilmSetup();
+            if (resumeFaceTrackingAfterRecording && faceTrackingToggle.checked) startFaceTracking();
           }, { once: true });
           activeRecorder.start(1000);
           separateAudioStopPromise = startSeparateAudioRecording(slate);
@@ -4135,6 +4281,7 @@
           photoModeButton.disabled = true;
           videoModeButton.disabled = true;
           recordingQualitySelect.disabled = true;
+          recordingFrameRateSelect.disabled = true;
           sceneSelect.disabled = true;
           shotSelect.disabled = true;
           slateToggle.disabled = true;
@@ -4173,6 +4320,10 @@
           recoveryToggle.disabled = false;
           clearRecoveryButton.disabled = false;
           syncSeparateAudioToggle();
+          recordingFrameRateSelect.disabled = false;
+          faceTrackingToggle.disabled = false;
+          updateFrameRateHelp(false);
+          if (resumeFaceTrackingAfterRecording && faceTrackingToggle.checked) startFaceTracking();
           startButton.disabled = false;
           overlayStartButton.disabled = false;
           captureButton.disabled = !stream;
@@ -4231,6 +4382,7 @@
       focusDistanceSlider.addEventListener("change", setManualFocusDistance);
       resetCameraControlsButton.addEventListener("click", resetCameraControls);
       recordingQualitySelect.addEventListener("change", applySelectedQuality);
+      recordingFrameRateSelect.addEventListener("change", applySelectedFrameRate);
       audioToggle.addEventListener("change", () => {
         syncSeparateAudioToggle();
         if (!separateAudioBlob) updateSeparateAudioPrompt();
@@ -4422,6 +4574,7 @@
         event.returnValue = "";
       });
       loadControlSettings();
+      updateFrameRateHelp(false);
       setMode(mode);
       setNightVision(nightToggle.checked);
       stage.classList.toggle("show-grid", gridToggle.checked);
