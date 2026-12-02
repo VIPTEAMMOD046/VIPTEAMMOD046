@@ -398,7 +398,7 @@
       <div class="toggle-row">
         <div class="toggle-copy">
           <strong>Low-light enhancement</strong>
-          <span>Preview and photos only; videos stay unfiltered. Not infrared night vision.</span>
+          <span>Applies to previews, photos, and recorded videos. Not infrared night vision.</span>
         </div>
         <label class="switch" aria-label="Low-light enhancement">
           <input id="nightToggle" type="checkbox">
@@ -435,10 +435,16 @@
 
       let stream = null;
       let recorder = null;
+      let recordingStream = null;
+      let recordingCanvas = null;
+      let recordingContext = null;
+      let recordingFrame = 0;
       let recordingChunks = [];
       let mode = "photo";
       let cameraFacing = "environment";
       let nightVision = false;
+      let recordingHadNightVision = false;
+      const nightVisionFilter = "brightness(1.45) contrast(1.3) saturate(.45) sepia(.8) hue-rotate(52deg)";
       let torchOn = false;
       let zoomLevel = 1;
       let latestCaptureUrl = null;
@@ -457,8 +463,11 @@
         nightChip.hidden = !enabled;
         nightButton.setAttribute("aria-pressed", String(enabled));
         nightToggle.checked = enabled;
+        if (enabled && recorder && recorder.state === "recording") recordingHadNightVision = true;
         setStatus(enabled
-          ? "Low-light enhancement is on. This is a visual filter, not infrared night vision."
+          ? recorder && recorder.state === "recording"
+            ? "Low-light enhancement is on and included in the recording."
+            : "Low-light enhancement is on. This is a visual filter, not infrared night vision."
           : "Low-light enhancement is off.", false);
       }
 
@@ -637,7 +646,7 @@
           setStatus("Could not create an image from this camera.", true);
           return;
         }
-        if (nightVision) context.filter = "brightness(1.45) contrast(1.3) saturate(.45) sepia(.8) hue-rotate(52deg)";
+        if (nightVision) context.filter = nightVisionFilter;
         if (cameraFacing === "user") {
           context.translate(canvas.width, 0);
           context.scale(-1, 1);
@@ -660,6 +669,63 @@
         return `${minutes}:${seconds}`;
       }
 
+      function drawRecordingFrame() {
+        if (!recordingCanvas || !recordingContext || !video.videoWidth || !video.videoHeight) return;
+        const width = recordingCanvas.width;
+        const height = recordingCanvas.height;
+        const digitalZoom = video.style.transform.includes("scale(") ? zoomLevel : 1;
+        recordingContext.save();
+        recordingContext.setTransform(1, 0, 0, 1, 0, 0);
+        recordingContext.clearRect(0, 0, width, height);
+        recordingContext.filter = nightVision ? nightVisionFilter : "none";
+        recordingContext.translate(width / 2, height / 2);
+        recordingContext.scale(cameraFacing === "user" ? -digitalZoom : digitalZoom, digitalZoom);
+        recordingContext.drawImage(video, -width / 2, -height / 2, width, height);
+        recordingContext.restore();
+        if (nightVision) {
+          recordingContext.save();
+          recordingContext.globalCompositeOperation = "screen";
+          recordingContext.fillStyle = "rgba(104, 255, 112, .09)";
+          recordingContext.fillRect(0, 0, width, height);
+          recordingContext.restore();
+        }
+        recordingFrame = window.requestAnimationFrame(drawRecordingFrame);
+      }
+
+      function createRecordingStream() {
+        if (!video.videoWidth || !video.videoHeight) {
+          throw new Error("The camera is not ready yet.");
+        }
+        if (typeof HTMLCanvasElement.prototype.captureStream !== "function") {
+          throw new Error("Filtered video recording is not supported in this browser.");
+        }
+        recordingCanvas = document.createElement("canvas");
+        recordingCanvas.width = video.videoWidth;
+        recordingCanvas.height = video.videoHeight;
+        recordingContext = recordingCanvas.getContext("2d");
+        if (!recordingContext) {
+          throw new Error("Could not prepare the video preview for recording.");
+        }
+        recordingHadNightVision = nightVision;
+        drawRecordingFrame();
+        recordingStream = recordingCanvas.captureStream(30);
+        if (!recordingStream.getVideoTracks().length) {
+          throw new Error("Could not create a video recording stream.");
+        }
+        return recordingStream;
+      }
+
+      function releaseRecordingStream() {
+        if (recordingFrame) window.cancelAnimationFrame(recordingFrame);
+        recordingFrame = 0;
+        if (recordingStream) {
+          recordingStream.getTracks().forEach((track) => track.stop());
+          recordingStream = null;
+        }
+        recordingCanvas = null;
+        recordingContext = null;
+      }
+
       function startRecording() {
         if (!stream || !window.MediaRecorder) {
           setStatus("Video recording is not supported in this browser.", true);
@@ -668,24 +734,41 @@
         const mimeType = ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"]
           .find((type) => MediaRecorder.isTypeSupported(type));
         try {
-          recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+          const outputStream = createRecordingStream();
+          const activeRecorder = mimeType
+            ? new MediaRecorder(outputStream, { mimeType })
+            : new MediaRecorder(outputStream);
+          recorder = activeRecorder;
           recordingChunks = [];
-          recorder.addEventListener("dataavailable", (event) => {
+          activeRecorder.addEventListener("dataavailable", (event) => {
             if (event.data && event.data.size) recordingChunks.push(event.data);
           });
-          recorder.addEventListener("stop", () => {
-            const type = recorder && recorder.mimeType ? recorder.mimeType : "video/webm";
+          activeRecorder.addEventListener("stop", () => {
+            releaseRecordingStream();
+            const type = activeRecorder.mimeType || "video/webm";
             const extension = type.includes("mp4") ? "mp4" : "webm";
             const blob = new Blob(recordingChunks, { type });
             if (blob.size) {
               saveLatestCapture(blob, makeFilename(extension));
-              setStatus("Video recording downloaded.", false);
+              setStatus(recordingHadNightVision
+                ? "Video recording with low-light enhancement downloaded."
+                : "Video recording downloaded.", false);
             } else {
               setStatus("The recording was empty and could not be saved.", true);
             }
             recordingChunks = [];
+            recorder = null;
+            recordingChip.hidden = true;
+            captureButton.classList.remove("is-recording");
+            captureButton.setAttribute("aria-label", mode === "photo" ? "Take photo" : "Start video recording");
+            captureButton.title = mode === "photo" ? "Take photo" : "Start video recording";
+            photoModeButton.disabled = false;
+            videoModeButton.disabled = false;
+            startButton.disabled = false;
+            overlayStartButton.disabled = false;
+            switchCameraButton.disabled = !stream;
           }, { once: true });
-          recorder.start();
+          activeRecorder.start();
           recordingStartedAt = Date.now();
           recordingChip.hidden = false;
           captureButton.classList.add("is-recording");
@@ -693,13 +776,20 @@
           captureButton.title = "Stop video recording";
           photoModeButton.disabled = true;
           videoModeButton.disabled = true;
+          startButton.disabled = true;
+          overlayStartButton.disabled = true;
+          switchCameraButton.disabled = true;
           recordingTimer.textContent = "00:00";
           recordingInterval = window.setInterval(() => {
             recordingTimer.textContent = formatDuration(Date.now() - recordingStartedAt);
           }, 250);
-          setStatus("Recording video. Tap the shutter again to stop and download.", false);
+          setStatus(nightVision
+            ? "Recording video with low-light enhancement. Tap the shutter to stop."
+            : "Recording video. Tap the shutter again to stop and download.", false);
         } catch (error) {
-          setStatus("Could not start video recording in this browser.", true);
+          releaseRecordingStream();
+          recorder = null;
+          setStatus(`Could not start video recording: ${error.message}`, true);
         }
       }
 
@@ -708,12 +798,7 @@
         recorder.stop();
         window.clearInterval(recordingInterval);
         recordingInterval = null;
-        recordingChip.hidden = true;
-        captureButton.classList.remove("is-recording");
-        captureButton.setAttribute("aria-label", "Start video recording");
-        captureButton.title = "Start video recording";
-        photoModeButton.disabled = false;
-        videoModeButton.disabled = false;
+        setStatus("Finalizing the recording…", false);
       }
 
       startButton.addEventListener("click", startCamera);
@@ -749,6 +834,7 @@
       });
       window.addEventListener("pagehide", () => {
         if (recorder && recorder.state === "recording") recorder.stop();
+        releaseRecordingStream();
         stopStream();
         cleanupCaptureUrl();
       });
