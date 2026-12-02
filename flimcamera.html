@@ -434,6 +434,7 @@
     .meter-readings { display: flex; justify-content: space-between; gap: 10px; margin-top: 6px; color: #9aa79d; font-size: 10px; font-variant-numeric: tabular-nums; }
     .audio-help { color: #87948b; font-size: 10px; line-height: 1.5; }
     #recordedAudioPlayer { width: 100%; margin-top: 9px; }
+    #recordedVideoPlayer { display: block; width: 100%; max-height: 360px; margin-top: 9px; border-radius: 12px; background: #050706; }
     .photo-preview { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; }
     .photo-preview-swatch {
       width: 46px;
@@ -954,6 +955,26 @@
         <audio id="recordedAudioPlayer" controls preload="none" hidden></audio>
         <div class="feature-actions">
           <button class="feature-button" id="downloadAudioButton" type="button" disabled>Download separate audio</button>
+          <button class="feature-button" id="shareAudioButton" type="button" disabled>Share audio</button>
+          <button class="feature-button danger" id="deleteAudioButton" type="button" disabled>Remove audio here</button>
+        </div>
+        <p class="audio-help">Removing clears this page’s copy only. Delete a downloaded file from your device’s file manager.</p>
+      </div>
+    </section>
+
+    <section class="feature-panel two-column" aria-label="Latest recorded video">
+      <div class="feature-heading">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="m16 10 5-3v10l-5-3z"/></svg>
+        Latest recorded video
+      </div>
+      <p class="feature-description">Play, download, or share the latest video from this page. Remove clears the in-page copy only; it cannot delete a file already downloaded to your device.</p>
+      <div class="feature-control wide" id="recordedVideoPanel" hidden>
+        <p class="feature-status" id="recordedVideoStatus" role="status" aria-live="polite">No video is available in this page.</p>
+        <video id="recordedVideoPlayer" controls playsinline preload="metadata" hidden></video>
+        <div class="feature-actions">
+          <button class="feature-button" id="downloadVideoFileButton" type="button" disabled>Download video</button>
+          <button class="feature-button" id="shareVideoButton" type="button" disabled>Share video</button>
+          <button class="feature-button danger" id="deleteVideoButton" type="button" disabled>Remove video here</button>
         </div>
       </div>
     </section>
@@ -1185,6 +1206,14 @@
       const recordedAudioStatus = $("recordedAudioStatus");
       const recordedAudioPlayer = $("recordedAudioPlayer");
       const downloadAudioButton = $("downloadAudioButton");
+      const shareAudioButton = $("shareAudioButton");
+      const deleteAudioButton = $("deleteAudioButton");
+      const recordedVideoPanel = $("recordedVideoPanel");
+      const recordedVideoStatus = $("recordedVideoStatus");
+      const recordedVideoPlayer = $("recordedVideoPlayer");
+      const downloadVideoFileButton = $("downloadVideoFileButton");
+      const shareVideoButton = $("shareVideoButton");
+      const deleteVideoButton = $("deleteVideoButton");
       const photoFormatSelect = $("photoFormatSelect");
       const photoAspectSelect = $("photoAspectSelect");
       const photoQualitySlider = $("photoQualitySlider");
@@ -1226,6 +1255,7 @@
       let separateAudioStopPromise = Promise.resolve(null);
       let separateAudioUrl = null;
       let separateAudioName = "";
+      let separateAudioBlob = null;
       let recordingFinalizing = false;
       let recordingError = false;
       let recordingStream = null;
@@ -1254,6 +1284,7 @@
       let zoomLevel = 1;
       let latestCaptureUrl = null;
       let latestCaptureName = "";
+      let latestCaptureBlob = null;
       let recordingElapsedMs = 0;
       let recordingSegmentStartedAt = 0;
       let recordingInterval = null;
@@ -1780,6 +1811,16 @@
         if (latestCaptureUrl) URL.revokeObjectURL(latestCaptureUrl);
         latestCaptureUrl = null;
         latestCaptureName = "";
+        latestCaptureBlob = null;
+        recordedVideoPlayer.pause();
+        recordedVideoPlayer.removeAttribute("src");
+        recordedVideoPlayer.load();
+        recordedVideoPlayer.hidden = true;
+        recordedVideoPanel.hidden = true;
+        recordedVideoStatus.textContent = "No video is available in this page.";
+        downloadVideoFileButton.disabled = true;
+        shareVideoButton.disabled = true;
+        deleteVideoButton.disabled = true;
         downloadButton.disabled = true;
       }
 
@@ -2834,13 +2875,49 @@
         cleanupCaptureUrl();
         latestCaptureUrl = URL.createObjectURL(blob);
         latestCaptureName = filename;
+        latestCaptureBlob = blob;
         downloadButton.disabled = false;
+        if (blob.type.startsWith("video/")) {
+          recordedVideoPanel.hidden = false;
+          recordedVideoStatus.textContent = "Video is ready to play, download, share, or remove from this page.";
+          recordedVideoPlayer.src = latestCaptureUrl;
+          recordedVideoPlayer.hidden = false;
+          downloadVideoFileButton.disabled = false;
+          shareVideoButton.disabled = false;
+          deleteVideoButton.disabled = false;
+        }
         const link = document.createElement("a");
         link.href = latestCaptureUrl;
         link.download = filename;
         document.body.appendChild(link);
         link.click();
         link.remove();
+      }
+
+      async function shareCaptureFile(blob, filename, mediaLabel) {
+        if (!navigator.share || typeof File !== "function") {
+          setStatus(`Direct file sharing is not supported here. Download the ${mediaLabel.toLowerCase()} and share it from your device.`, true);
+          return;
+        }
+        try {
+          const file = new File([blob], filename, { type: blob.type || "application/octet-stream" });
+          if (navigator.canShare && !navigator.canShare({ files: [file] })) {
+            setStatus(`This browser cannot share the ${mediaLabel.toLowerCase()} file directly. Download it and share it from your device.`, true);
+            return;
+          }
+          await navigator.share({
+            files: [file],
+            title: filename,
+            text: `${mediaLabel} from Fieldlight Camera`
+          });
+          setStatus(`${mediaLabel} shared.`, false);
+        } catch (error) {
+          if (error && error.name === "AbortError") {
+            setStatus("Sharing cancelled.", false);
+            return;
+          }
+          setStatus(`Could not share the ${mediaLabel.toLowerCase()}: ${error.message || "the browser rejected file sharing."}`, true);
+        }
       }
 
       function takePhoto(burstIndex, burstTotal, onComplete) {
@@ -3487,11 +3564,14 @@
         if (separateAudioUrl) URL.revokeObjectURL(separateAudioUrl);
         separateAudioUrl = null;
         separateAudioName = "";
+        separateAudioBlob = null;
         recordedAudioPlayer.pause();
         recordedAudioPlayer.removeAttribute("src");
         recordedAudioPlayer.load();
         recordedAudioPlayer.hidden = true;
         downloadAudioButton.disabled = true;
+        shareAudioButton.disabled = true;
+        deleteAudioButton.disabled = true;
         recordedAudioPanel.hidden = true;
         recordedAudioStatus.textContent = "A separate audio file will appear here after recording.";
         recordedAudioStatus.classList.remove("error");
@@ -3549,10 +3629,13 @@
             if (blob.size) {
               const extension = type.includes("mp4") ? "m4a" : type.includes("ogg") ? "ogg" : "webm";
               separateAudioUrl = URL.createObjectURL(blob);
+              separateAudioBlob = blob;
               separateAudioName = makeRecordingFilename(extension, slate).replace(/\.[^.]+$/, `-audio.${extension}`);
               recordedAudioPlayer.src = separateAudioUrl;
               recordedAudioPlayer.hidden = false;
               downloadAudioButton.disabled = false;
+              shareAudioButton.disabled = false;
+              deleteAudioButton.disabled = false;
               recordedAudioStatus.textContent = error
                 ? "Separate audio recording was interrupted; a partial audio file is available."
                 : "Separate audio is ready. Play it here or download it.";
@@ -3991,6 +4074,33 @@
         document.body.appendChild(link);
         link.click();
         link.remove();
+      });
+      shareAudioButton.addEventListener("click", () => {
+        if (separateAudioBlob) shareCaptureFile(separateAudioBlob, separateAudioName, "Audio");
+      });
+      deleteAudioButton.addEventListener("click", () => {
+        if (!separateAudioBlob) return;
+        cleanupSeparateAudioOutput();
+        setStatus("Removed the audio copy from this page. Any file already downloaded to your device is unchanged.", false);
+      });
+      downloadVideoFileButton.addEventListener("click", () => {
+        if (!latestCaptureUrl || !latestCaptureBlob || !latestCaptureBlob.type.startsWith("video/")) return;
+        const link = document.createElement("a");
+        link.href = latestCaptureUrl;
+        link.download = latestCaptureName;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+      });
+      shareVideoButton.addEventListener("click", () => {
+        if (latestCaptureBlob && latestCaptureBlob.type.startsWith("video/")) {
+          shareCaptureFile(latestCaptureBlob, latestCaptureName, "Video");
+        }
+      });
+      deleteVideoButton.addEventListener("click", () => {
+        if (!latestCaptureBlob || !latestCaptureBlob.type.startsWith("video/")) return;
+        cleanupCaptureUrl();
+        setStatus("Removed the video copy from this page. Any file already downloaded to your device is unchanged.", false);
       });
       $("fullscreenButton").addEventListener("click", async () => {
         try {
