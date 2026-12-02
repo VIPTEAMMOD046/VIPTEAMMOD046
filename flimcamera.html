@@ -188,6 +188,20 @@
       transition: opacity .2s ease;
     }
     .is-live .focus-frame { opacity: .42; }
+    .composition-grid {
+      position: absolute;
+      z-index: 2;
+      inset: 0;
+      display: none;
+      background-image:
+        linear-gradient(to right, transparent calc(33.333% - .5px), rgba(255,255,255,.55) 33.333%, transparent calc(33.333% + .5px)),
+        linear-gradient(to right, transparent calc(66.666% - .5px), rgba(255,255,255,.55) 66.666%, transparent calc(66.666% + .5px)),
+        linear-gradient(to bottom, transparent calc(33.333% - .5px), rgba(255,255,255,.55) 33.333%, transparent calc(33.333% + .5px)),
+        linear-gradient(to bottom, transparent calc(66.666% - .5px), rgba(255,255,255,.55) 66.666%, transparent calc(66.666% + .5px));
+      opacity: .55;
+      pointer-events: none;
+    }
+    .stage.show-grid .composition-grid { display: block; }
 
     .controls {
       padding: 17px;
@@ -244,7 +258,7 @@
     .settings-panel {
       padding: 15px 18px;
       display: grid;
-      grid-template-columns: minmax(160px, .7fr) minmax(210px, 1fr) minmax(175px, .9fr);
+      grid-template-columns: minmax(130px, .7fr) minmax(170px, 1fr) minmax(130px, .8fr) minmax(135px, .8fr) minmax(160px, 1fr) minmax(140px, .8fr);
       align-items: center;
       gap: 22px;
       border: 1px solid var(--line);
@@ -256,6 +270,16 @@
     .setting-label { display: flex; justify-content: space-between; gap: 10px; margin-bottom: 9px; color: #9aa79d; font-size: 11px; }
     .setting-label output { color: #e2eae2; font-variant-numeric: tabular-nums; }
     input[type="range"] { width: 100%; height: 4px; accent-color: var(--green); cursor: pointer; }
+    .setting-select {
+      width: 100%;
+      min-height: 38px;
+      padding: 0 11px;
+      border: 1px solid var(--line);
+      border-radius: 11px;
+      background: #0c120e;
+      color: #e2eae2;
+      font-size: 12px;
+    }
     .toggle-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
     .toggle-copy strong { display: block; font-size: 12px; font-weight: 650; }
     .toggle-copy span { display: block; margin-top: 4px; color: #87948b; font-size: 10px; line-height: 1.4; }
@@ -334,6 +358,7 @@
     <section class="stage" id="stage" aria-label="Camera preview">
       <video id="cameraVideo" autoplay playsinline muted></video>
       <div class="focus-frame" aria-hidden="true"></div>
+      <div class="composition-grid" aria-hidden="true"></div>
       <div class="hud">
         <div class="hud-group">
           <span class="hud-chip" id="liveChip"><span class="live-dot"></span><span id="liveText">CAMERA OFF</span></span>
@@ -350,7 +375,7 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3.5 8.5A2.5 2.5 0 0 1 6 6h2.1l1.4-1.8h5L16 6h2a2.5 2.5 0 0 1 2.5 2.5v8A2.5 2.5 0 0 1 18 19H6a2.5 2.5 0 0 1-2.5-2.5z"/><circle cx="12" cy="12.5" r="3.4"/></svg>
           </div>
           <h2>See what’s around you</h2>
-          <p>Start your camera to take a photo or record a video. Your media stays on this device.</p>
+          <p>Start your camera to take a photo or record a video. Allow access in your browser; remembered permission is managed in that site’s settings.</p>
           <button class="primary-button" id="overlayStartButton" type="button">Allow camera access</button>
         </div>
       </div>
@@ -395,6 +420,21 @@
         <label class="setting-label" for="zoomSlider"><span>Digital zoom</span><output id="zoomValue">1.0×</output></label>
         <input id="zoomSlider" type="range" min="1" max="3" value="1" step=".1" aria-label="Digital zoom">
       </div>
+      <div>
+        <label class="setting-label" for="photoTimer"><span>Photo timer</span></label>
+        <select class="setting-select" id="photoTimer">
+          <option value="0">Off</option>
+          <option value="3">3 seconds</option>
+          <option value="10">10 seconds</option>
+        </select>
+      </div>
+      <div>
+        <label class="setting-label" for="recordingQuality"><span>Video quality</span></label>
+        <select class="setting-select" id="recordingQuality">
+          <option value="720">720p · balanced</option>
+          <option value="480">480p · smoother</option>
+        </select>
+      </div>
       <div class="toggle-row">
         <div class="toggle-copy">
           <strong>Low-light enhancement</strong>
@@ -405,8 +445,18 @@
           <span class="switch-track"></span>
         </label>
       </div>
+      <div class="toggle-row">
+        <div class="toggle-copy">
+          <strong>Composition grid</strong>
+          <span>Show a thirds grid while framing.</span>
+        </div>
+        <label class="switch" aria-label="Composition grid">
+          <input id="gridToggle" type="checkbox">
+          <span class="switch-track"></span>
+        </label>
+      </div>
     </section>
-    <p class="status-line" id="statusLine" role="status" aria-live="polite">Camera access requires permission and a secure connection (HTTPS or localhost).</p>
+    <p class="status-line" id="statusLine" role="status" aria-live="polite">For fewer permission prompts, allow camera access for this site in your browser settings. Private browsing may ask again.</p>
   </main>
 
   <script>
@@ -428,6 +478,9 @@
       const statusLine = $("statusLine");
       const zoomSlider = $("zoomSlider");
       const zoomValue = $("zoomValue");
+      const photoTimerSelect = $("photoTimer");
+      const recordingQualitySelect = $("recordingQuality");
+      const gridToggle = $("gridToggle");
       const resolutionChip = $("resolutionChip");
       const recordingChip = $("recordingChip");
       const recordingTimer = $("recordingTimer");
@@ -435,10 +488,13 @@
 
       let stream = null;
       let recorder = null;
+      let recordingFinalizing = false;
+      let recordingError = false;
       let recordingStream = null;
       let recordingCanvas = null;
       let recordingContext = null;
       let recordingFrame = 0;
+      let lastRecordingFrameAt = 0;
       let recordingChunks = [];
       let mode = "photo";
       let cameraFacing = "environment";
@@ -451,6 +507,10 @@
       let latestCaptureName = "";
       let recordingStartedAt = 0;
       let recordingInterval = null;
+      let photoCountdownTimeout = null;
+      let photoCountdownInterval = null;
+      let screenWakeLock = null;
+      const recordingFrameRate = 24;
 
       function setStatus(message, isError) {
         statusLine.textContent = message;
@@ -479,7 +539,9 @@
         videoModeButton.setAttribute("aria-pressed", String(!isPhoto));
         captureButton.setAttribute("aria-label", isPhoto ? "Take photo" : "Start video recording");
         captureButton.title = isPhoto ? "Take photo" : "Start video recording";
-        captureHint.textContent = isPhoto ? "Tap the shutter to capture a photo" : "Tap once to record, again to stop";
+        captureHint.textContent = isPhoto
+          ? "Tap the shutter to capture a photo"
+          : "Records until stopped. Keep this page open while filming.";
       }
 
       function cleanupCaptureUrl() {
@@ -490,6 +552,13 @@
       }
 
       function stopStream() {
+        if (photoCountdownTimeout) window.clearTimeout(photoCountdownTimeout);
+        if (photoCountdownInterval) window.clearInterval(photoCountdownInterval);
+        photoCountdownTimeout = null;
+        photoCountdownInterval = null;
+        captureHint.textContent = mode === "photo"
+          ? "Tap the shutter to capture a photo"
+          : "Records until stopped. Keep this page open while filming.";
         if (stream) {
           stream.getTracks().forEach((track) => track.stop());
           stream = null;
@@ -503,9 +572,17 @@
         torchButton.disabled = true;
         torchOn = false;
         torchButton.setAttribute("aria-pressed", "false");
+        startButton.textContent = "Start camera";
+        startButton.disabled = false;
+        overlayStartButton.disabled = false;
       }
 
       async function startCamera() {
+        const existingTrack = getVideoTrack();
+        if (stream && existingTrack && existingTrack.readyState === "live") {
+          setStatus("Camera is already active; no new permission request is needed.", false);
+          return;
+        }
         if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
           setStatus("Camera access is unavailable here. Open this page over HTTPS or localhost in a supported browser.", true);
           return;
@@ -519,8 +596,26 @@
             audio: false,
             video: {
               facingMode: { ideal: cameraFacing },
-              width: { ideal: 1920 },
-              height: { ideal: 1080 }
+              width: { ideal: 1280 },
+              height: { ideal: 720 },
+              frameRate: { ideal: 30 }
+            }
+          });
+          const activeStream = stream;
+          const cameraTrack = getVideoTrack();
+          if (!cameraTrack) throw new Error("No video track was provided by the camera.");
+          cameraTrack.addEventListener("ended", () => {
+            if (stream !== activeStream) return;
+            if (recorder && recorder.state === "recording") stopRecording();
+            stopStream();
+            setStatus("The camera stopped. The clip is being finalized; tap Start camera to reconnect.", true);
+          }, { once: true });
+          cameraTrack.addEventListener("mute", () => {
+            if (stream === activeStream) setStatus("The camera is temporarily unavailable. Close other camera apps and wait for it to resume.", true);
+          });
+          cameraTrack.addEventListener("unmute", () => {
+            if (stream === activeStream && (!recorder || recorder.state !== "recording")) {
+              setStatus("Camera feed resumed.", false);
             }
           });
           video.srcObject = stream;
@@ -531,6 +626,9 @@
           resolutionChip.textContent = video.videoWidth && video.videoHeight ? `${video.videoWidth} × ${video.videoHeight}` : "LIVE";
           captureButton.disabled = false;
           switchCameraButton.disabled = false;
+          startButton.textContent = "Camera ready";
+          startButton.disabled = true;
+          overlayStartButton.disabled = true;
           updateZoomRange();
           updateTorchSupport();
           setStatus("Camera ready. Photos and recordings are saved only when you choose to download them.", false);
@@ -548,8 +646,11 @@
           }
           setStatus(message, true);
         } finally {
-          startButton.disabled = false;
-          overlayStartButton.disabled = false;
+          if (!stream) {
+            startButton.textContent = "Start camera";
+            startButton.disabled = false;
+            overlayStartButton.disabled = false;
+          }
         }
       }
 
@@ -612,6 +713,7 @@
         cameraFacing = cameraFacing === "environment" ? "user" : "environment";
         zoomLevel = 1;
         video.style.transform = "";
+        stopStream();
         await startCamera();
       }
 
@@ -662,6 +764,29 @@
         }, "image/jpeg", .94);
       }
 
+      function takePhotoWithTimer() {
+        const delaySeconds = Number(photoTimerSelect.value);
+        if (!delaySeconds) {
+          takePhoto();
+          return;
+        }
+        let remainingSeconds = delaySeconds;
+        captureButton.disabled = true;
+        captureHint.textContent = `Photo in ${remainingSeconds} seconds…`;
+        photoCountdownInterval = window.setInterval(() => {
+          remainingSeconds -= 1;
+          captureHint.textContent = `Photo in ${remainingSeconds} seconds…`;
+        }, 1000);
+        photoCountdownTimeout = window.setTimeout(() => {
+          window.clearInterval(photoCountdownInterval);
+          photoCountdownInterval = null;
+          photoCountdownTimeout = null;
+          captureButton.disabled = !stream;
+          captureHint.textContent = "Tap the shutter to capture a photo";
+          takePhoto();
+        }, delaySeconds * 1000);
+      }
+
       function formatDuration(milliseconds) {
         const total = Math.floor(milliseconds / 1000);
         const minutes = Math.floor(total / 60).toString().padStart(2, "0");
@@ -669,8 +794,11 @@
         return `${minutes}:${seconds}`;
       }
 
-      function drawRecordingFrame() {
-        if (!recordingCanvas || !recordingContext || !video.videoWidth || !video.videoHeight) return;
+      function drawRecordingFrame(timestamp) {
+        if (!recordingCanvas || !recordingContext) return;
+        recordingFrame = window.requestAnimationFrame(drawRecordingFrame);
+        if (!video.videoWidth || !video.videoHeight || timestamp - lastRecordingFrameAt < 1000 / recordingFrameRate) return;
+        lastRecordingFrameAt = timestamp;
         const width = recordingCanvas.width;
         const height = recordingCanvas.height;
         const digitalZoom = video.style.transform.includes("scale(") ? zoomLevel : 1;
@@ -689,7 +817,6 @@
           recordingContext.fillRect(0, 0, width, height);
           recordingContext.restore();
         }
-        recordingFrame = window.requestAnimationFrame(drawRecordingFrame);
       }
 
       function createRecordingStream() {
@@ -699,16 +826,19 @@
         if (typeof HTMLCanvasElement.prototype.captureStream !== "function") {
           throw new Error("Filtered video recording is not supported in this browser.");
         }
+        const maxHeight = Number(recordingQualitySelect.value);
+        const scale = Math.min(1, 1280 / video.videoWidth, maxHeight / video.videoHeight);
         recordingCanvas = document.createElement("canvas");
-        recordingCanvas.width = video.videoWidth;
-        recordingCanvas.height = video.videoHeight;
+        recordingCanvas.width = Math.max(2, Math.floor(video.videoWidth * scale / 2) * 2);
+        recordingCanvas.height = Math.max(2, Math.floor(video.videoHeight * scale / 2) * 2);
         recordingContext = recordingCanvas.getContext("2d");
         if (!recordingContext) {
           throw new Error("Could not prepare the video preview for recording.");
         }
         recordingHadNightVision = nightVision;
-        drawRecordingFrame();
-        recordingStream = recordingCanvas.captureStream(30);
+        lastRecordingFrameAt = 0;
+        drawRecordingFrame(performance.now());
+        recordingStream = recordingCanvas.captureStream(recordingFrameRate);
         if (!recordingStream.getVideoTracks().length) {
           throw new Error("Could not create a video recording stream.");
         }
@@ -724,9 +854,36 @@
         }
         recordingCanvas = null;
         recordingContext = null;
+        lastRecordingFrameAt = 0;
+      }
+
+      async function requestScreenWakeLock() {
+        if (!navigator.wakeLock || document.visibilityState !== "visible" || screenWakeLock) return;
+        try {
+          const lock = await navigator.wakeLock.request("screen");
+          if (!recorder || recorder.state !== "recording" || document.visibilityState !== "visible") {
+            await lock.release();
+            return;
+          }
+          screenWakeLock = lock;
+          screenWakeLock.addEventListener("release", () => {
+            screenWakeLock = null;
+          }, { once: true });
+        } catch (error) {
+          if (recorder && recorder.state === "recording") {
+            setStatus("Recording continues, but this browser cannot keep the screen awake. Keep the page in front.", false);
+          }
+        }
+      }
+
+      function releaseScreenWakeLock() {
+        const lock = screenWakeLock;
+        screenWakeLock = null;
+        if (lock) lock.release().catch(() => {});
       }
 
       function startRecording() {
+        if (recordingFinalizing) return;
         if (!stream || !window.MediaRecorder) {
           setStatus("Video recording is not supported in this browser.", true);
           return;
@@ -739,9 +896,15 @@
             ? new MediaRecorder(outputStream, { mimeType })
             : new MediaRecorder(outputStream);
           recorder = activeRecorder;
+          recordingFinalizing = false;
+          recordingError = false;
           recordingChunks = [];
           activeRecorder.addEventListener("dataavailable", (event) => {
             if (event.data && event.data.size) recordingChunks.push(event.data);
+          });
+          activeRecorder.addEventListener("error", () => {
+            recordingError = true;
+            if (activeRecorder.state === "recording") stopRecording();
           });
           activeRecorder.addEventListener("stop", () => {
             releaseRecordingStream();
@@ -750,25 +913,34 @@
             const blob = new Blob(recordingChunks, { type });
             if (blob.size) {
               saveLatestCapture(blob, makeFilename(extension));
-              setStatus(recordingHadNightVision
-                ? "Video recording with low-light enhancement downloaded."
-                : "Video recording downloaded.", false);
+              if (recordingError) {
+                setStatus("Recording was interrupted; the available video was saved.", true);
+              } else {
+                setStatus(recordingHadNightVision
+                  ? "Video recording with low-light enhancement downloaded."
+                  : "Video recording downloaded.", false);
+              }
             } else {
               setStatus("The recording was empty and could not be saved.", true);
             }
             recordingChunks = [];
             recorder = null;
+            recordingFinalizing = false;
+            recordingError = false;
+            releaseScreenWakeLock();
             recordingChip.hidden = true;
             captureButton.classList.remove("is-recording");
             captureButton.setAttribute("aria-label", mode === "photo" ? "Take photo" : "Start video recording");
             captureButton.title = mode === "photo" ? "Take photo" : "Start video recording";
             photoModeButton.disabled = false;
             videoModeButton.disabled = false;
+            recordingQualitySelect.disabled = false;
             startButton.disabled = false;
             overlayStartButton.disabled = false;
+            captureButton.disabled = !stream;
             switchCameraButton.disabled = !stream;
           }, { once: true });
-          activeRecorder.start();
+          activeRecorder.start(1000);
           recordingStartedAt = Date.now();
           recordingChip.hidden = false;
           captureButton.classList.add("is-recording");
@@ -776,6 +948,7 @@
           captureButton.title = "Stop video recording";
           photoModeButton.disabled = true;
           videoModeButton.disabled = true;
+          recordingQualitySelect.disabled = true;
           startButton.disabled = true;
           overlayStartButton.disabled = true;
           switchCameraButton.disabled = true;
@@ -786,15 +959,19 @@
           setStatus(nightVision
             ? "Recording video with low-light enhancement. Tap the shutter to stop."
             : "Recording video. Tap the shutter again to stop and download.", false);
+          requestScreenWakeLock();
         } catch (error) {
           releaseRecordingStream();
           recorder = null;
+          recordingFinalizing = false;
           setStatus(`Could not start video recording: ${error.message}`, true);
         }
       }
 
       function stopRecording() {
         if (!recorder || recorder.state !== "recording") return;
+        recordingFinalizing = true;
+        captureButton.disabled = true;
         recorder.stop();
         window.clearInterval(recordingInterval);
         recordingInterval = null;
@@ -810,7 +987,7 @@
       photoModeButton.addEventListener("click", () => setMode("photo"));
       videoModeButton.addEventListener("click", () => setMode("video"));
       captureButton.addEventListener("click", () => {
-        if (mode === "photo") takePhoto();
+        if (mode === "photo") takePhotoWithTimer();
         else if (recorder && recorder.state === "recording") stopRecording();
         else startRecording();
       });
@@ -832,11 +1009,30 @@
           setStatus("Fullscreen is unavailable in this browser.", true);
         }
       });
+      gridToggle.addEventListener("change", () => {
+        stage.classList.toggle("show-grid", gridToggle.checked);
+      });
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState !== "visible") return;
+        const cameraTrack = getVideoTrack();
+        if (cameraTrack && cameraTrack.readyState === "live" && video.paused) {
+          video.play().catch(() => {
+            setStatus("The camera preview paused. Tap the preview or restart the camera.", true);
+          });
+        }
+        if (recorder && recorder.state === "recording") requestScreenWakeLock();
+      });
       window.addEventListener("pagehide", () => {
         if (recorder && recorder.state === "recording") recorder.stop();
         releaseRecordingStream();
         stopStream();
+        releaseScreenWakeLock();
         cleanupCaptureUrl();
+      });
+      window.addEventListener("beforeunload", (event) => {
+        if (!recorder || recorder.state !== "recording") return;
+        event.preventDefault();
+        event.returnValue = "";
       });
     })();
   </script>
