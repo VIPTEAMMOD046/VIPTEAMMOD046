@@ -761,8 +761,18 @@
         </label>
       </div>
       <div>
+        <label class="setting-label" for="faceDistanceSelect"><span>Tracking distance</span></label>
+        <select class="setting-select" id="faceDistanceSelect" disabled>
+          <option value="any">Any · include small faces</option>
+          <option value="near">Near · face fills frame</option>
+          <option value="medium">Medium · nearby person</option>
+          <option value="far">Far · across the room</option>
+        </select>
+      </div>
+      <div>
         <label class="setting-label" for="faceModelSelect"><span>Face model</span></label>
         <select class="setting-select" id="faceModelSelect" disabled>
+          <option value="auto">Auto · based on distance</option>
           <option value="short">BlazeFace · short range</option>
           <option value="full">BlazeFace · full range</option>
         </select>
@@ -775,7 +785,7 @@
           <option value="5">Up to 5</option>
         </select>
       </div>
-      <p class="production-note" id="faceStatus">The runtime and selected model download on first use. Camera frames stay on this device and are not uploaded.</p>
+      <p class="production-note" id="faceStatus">Distance is estimated from face size in the frame, not measured in metres. Auto selects the matching model; frames stay on this device.</p>
     </section>
 
     <section class="feature-panel" aria-label="Advanced camera controls">
@@ -1024,6 +1034,7 @@
       const sceneTip = $("sceneTip");
       const faceCanvas = $("faceCanvas");
       const faceTrackingToggle = $("faceTrackingToggle");
+      const faceDistanceSelect = $("faceDistanceSelect");
       const faceModelSelect = $("faceModelSelect");
       const maxFacesSelect = $("maxFacesSelect");
       const faceStatus = $("faceStatus");
@@ -1292,6 +1303,12 @@
           label: "BlazeFace full-range",
           modelAssetPath: "https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_full_range/float16/1/blaze_face_full_range.tflite"
         }
+      };
+      const faceDistanceProfiles = {
+        any: { label: "any distance", minimumFaceSize: .015, model: "full" },
+        near: { label: "near distance", minimumFaceSize: .2, model: "short" },
+        medium: { label: "medium distance", minimumFaceSize: .09, model: "short" },
+        far: { label: "far distance", minimumFaceSize: .035, model: "full" }
       };
       const faceRuntimeUrl = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.3/vision_bundle.mjs";
       const faceWasmRoot = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.3/wasm";
@@ -1738,6 +1755,7 @@
 
       function updateFaceSupport() {
         faceTrackingToggle.disabled = false;
+        faceDistanceSelect.disabled = false;
         faceModelSelect.disabled = false;
         maxFacesSelect.disabled = false;
         faceStatus.textContent = "On-device MediaPipe detection. Runtime and selected model download from Google on first use; frames stay local.";
@@ -1859,7 +1877,9 @@
           return;
         }
         const generation = faceTrackingGeneration;
-        const model = faceModels[faceModelSelect.value] || faceModels.short;
+        const distanceProfile = faceDistanceProfiles[faceDistanceSelect.value] || faceDistanceProfiles.any;
+        const modelKey = faceModelSelect.value === "auto" ? distanceProfile.model : faceModelSelect.value;
+        const model = faceModels[modelKey] || faceModels.short;
         faceStatus.textContent = `Loading ${model.label}. First use downloads the model and runtime; frames stay on-device.`;
         try {
           const runtime = await loadFaceVision();
@@ -1884,7 +1904,7 @@
         }
 
         const detector = faceDetector;
-        faceStatus.textContent = `${model.label} ready. Tracking runs locally.`;
+        faceStatus.textContent = `${model.label} ready for ${distanceProfile.label}. Tracking runs locally.`;
         lastFaceVideoTime = -1;
         const detectFrame = () => {
           if (generation !== faceTrackingGeneration || !faceDetector || !stream) return;
@@ -1894,11 +1914,16 @@
               lastFaceVideoTime = video.currentTime;
               lastFaceDetectionAt = timestamp;
               const results = detector.detectForVideo(video, timestamp);
-              const detections = (results.detections || []).slice(0, Number(maxFacesSelect.value));
+              const detections = (results.detections || []).filter((detection) => {
+                const box = detection.boundingBox;
+                if (!box || !box.width || !box.height) return false;
+                const relativeFaceSize = Math.sqrt((box.width * box.height) / (video.videoWidth * video.videoHeight));
+                return Number.isFinite(relativeFaceSize) && relativeFaceSize >= distanceProfile.minimumFaceSize;
+              }).slice(0, Number(maxFacesSelect.value));
               drawFaceDetections(detections);
               faceStatus.textContent = detections.length
-                ? `Tracking ${detections.length} face${detections.length === 1 ? "" : "s"} locally with ${model.label}.`
-                : `Scanning locally with ${model.label}; no faces detected.`;
+                ? `Tracking ${detections.length} face${detections.length === 1 ? "" : "s"} at ${distanceProfile.label} locally with ${model.label}.`
+                : `Scanning ${distanceProfile.label} locally with ${model.label}; no matching faces detected.`;
             }
           } catch (error) {
             if (generation !== faceTrackingGeneration) return;
@@ -3401,6 +3426,10 @@
       });
       faceModelSelect.addEventListener("change", () => {
         if (faceTrackingToggle.checked) startFaceTracking();
+      });
+      faceDistanceSelect.addEventListener("change", () => {
+        if (faceTrackingToggle.checked) startFaceTracking();
+        else faceStatus.textContent = `Distance set to ${faceDistanceProfiles[faceDistanceSelect.value].label}. Auto model selection updates when tracking starts.`;
       });
       maxFacesSelect.addEventListener("change", () => {
         if (faceTrackingToggle.checked) startFaceTracking();
