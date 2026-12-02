@@ -433,6 +433,7 @@
     .audio-meter-fill.is-clipping { background: #ff5148; }
     .meter-readings { display: flex; justify-content: space-between; gap: 10px; margin-top: 6px; color: #9aa79d; font-size: 10px; font-variant-numeric: tabular-nums; }
     .audio-help { color: #87948b; font-size: 10px; line-height: 1.5; }
+    #recordedAudioPlayer { width: 100%; margin-top: 9px; }
     .photo-preview { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; }
     .photo-preview-swatch {
       width: 46px;
@@ -822,6 +823,16 @@
       </div>
       <div class="toggle-row">
         <div class="toggle-copy">
+          <strong>Save a separate audio file</strong>
+          <span>Creates a synced audio-only file alongside each video take. The video keeps its microphone audio too.</span>
+        </div>
+        <label class="switch" aria-label="Save a separate audio file">
+          <input id="separateAudioToggle" type="checkbox" checked>
+          <span class="switch-track"></span>
+        </label>
+      </div>
+      <div class="toggle-row">
+        <div class="toggle-copy">
           <strong>Burn scene slate into video</strong>
           <span>Adds scene, framing, and take label to the picture.</span>
         </div>
@@ -840,7 +851,7 @@
       <div class="toggle-row">
         <div class="toggle-copy">
           <strong>Track faces</strong>
-          <span>Preview-only boxes with temporary tracking IDs; recorded video stays clean.</span>
+          <span>Preview-only boxes use confidence and size checks, then wait for a stable match. Recorded video stays clean.</span>
         </div>
         <label class="switch" aria-label="Track faces">
           <input id="faceTrackingToggle" type="checkbox" disabled>
@@ -872,7 +883,7 @@
           <option value="5">Up to 5</option>
         </select>
       </div>
-      <p class="production-note" id="faceStatus">Distance is estimated from face size in the frame, not measured in metres. Auto selects the matching model; frames stay on this device.</p>
+      <p class="production-note" id="faceStatus">Distance is estimated from face size in the frame, not metres. Low-confidence and unstable detections are filtered; frames stay on this device.</p>
     </section>
 
     <section class="feature-panel" aria-label="Advanced camera controls">
@@ -937,6 +948,13 @@
       <div class="feature-control wide">
         <div class="recovery-progress" aria-hidden="true"><span id="audioPeakHold" style="width:0%"></span></div>
         <p class="audio-help" id="audioMonitorHelp">The meter analyzes microphone levels locally and does not play audio back. Enable “Record microphone audio” before starting the camera.</p>
+      </div>
+      <div class="feature-control wide" id="recordedAudioPanel" hidden>
+        <p class="feature-status" id="recordedAudioStatus" role="status" aria-live="polite">A separate audio file will appear here after recording.</p>
+        <audio id="recordedAudioPlayer" controls preload="none" hidden></audio>
+        <div class="feature-actions">
+          <button class="feature-button" id="downloadAudioButton" type="button" disabled>Download separate audio</button>
+        </div>
       </div>
     </section>
 
@@ -1127,6 +1145,7 @@
       const sceneSelect = $("sceneSelect");
       const shotSelect = $("shotSelect");
       const audioToggle = $("audioToggle");
+      const separateAudioToggle = $("separateAudioToggle");
       const slateToggle = $("slateToggle");
       const sceneHud = $("sceneHud");
       const sceneTip = $("sceneTip");
@@ -1162,6 +1181,10 @@
       const audioMonitorHelp = $("audioMonitorHelp");
       const audioLevelReadout = $("audioLevelReadout");
       const audioPeakHold = $("audioPeakHold");
+      const recordedAudioPanel = $("recordedAudioPanel");
+      const recordedAudioStatus = $("recordedAudioStatus");
+      const recordedAudioPlayer = $("recordedAudioPlayer");
+      const downloadAudioButton = $("downloadAudioButton");
       const photoFormatSelect = $("photoFormatSelect");
       const photoAspectSelect = $("photoAspectSelect");
       const photoQualitySlider = $("photoQualitySlider");
@@ -1198,6 +1221,11 @@
       let firebaseAuth = null;
       let firebaseAuthUser = null;
       let recorder = null;
+      let separateAudioRecorder = null;
+      let separateAudioStop = null;
+      let separateAudioStopPromise = Promise.resolve(null);
+      let separateAudioUrl = null;
+      let separateAudioName = "";
       let recordingFinalizing = false;
       let recordingError = false;
       let recordingStream = null;
@@ -1214,6 +1242,8 @@
       let previousFaceTracks = [];
       let nextFaceTrackId = 1;
       let faceVisionPromise = null;
+      let faceDetectionCanvas = null;
+      let faceDetectionContext = null;
       let lastFaceVideoTime = -1;
       let lastFaceDetectionAt = 0;
       let mode = "photo";
@@ -1405,10 +1435,10 @@
         }
       };
       const faceDistanceProfiles = {
-        any: { label: "any distance", minimumFaceSize: .015, model: "full" },
-        near: { label: "near distance", minimumFaceSize: .2, model: "short" },
-        medium: { label: "medium distance", minimumFaceSize: .09, model: "short" },
-        far: { label: "far distance", minimumFaceSize: .035, model: "full" }
+        any: { label: "any distance", minimumFaceSize: .025, minimumConfidence: .68, model: "full" },
+        near: { label: "near distance", minimumFaceSize: .18, minimumConfidence: .62, model: "short" },
+        medium: { label: "medium distance", minimumFaceSize: .09, minimumConfidence: .68, model: "short" },
+        far: { label: "far distance", minimumFaceSize: .055, minimumConfidence: .75, model: "full" }
       };
       const FIREBASE_CONFIG = {
         apiKey: "AIzaSyCQXFVVGKoESiXvRSNvcdOCHk3JJRauweo",
@@ -2036,7 +2066,7 @@
         faceDistanceSelect.disabled = false;
         faceModelSelect.disabled = false;
         maxFacesSelect.disabled = false;
-        faceStatus.textContent = "On-device MediaPipe detection. Runtime and selected model download from Google on first use; frames stay local.";
+        faceStatus.textContent = "Face size estimates distance, not metres. Low-confidence and unstable detections are filtered; tracking frames stay on this device.";
       }
 
       function stopFaceTracking() {
@@ -2045,6 +2075,8 @@
         faceDetectionTimer = null;
         if (faceDetector) faceDetector.close();
         faceDetector = null;
+        faceDetectionCanvas = null;
+        faceDetectionContext = null;
         previousFaceTracks = [];
         lastFaceVideoTime = -1;
         lastFaceDetectionAt = 0;
@@ -2057,11 +2089,18 @@
         }
       }
 
-      function drawFaceDetections(detections) {
+      function getFaceDetectionConfidence(detection) {
+        const categories = detection && detection.categories;
+        const categoryScore = categories && categories.length ? categories[0].score : undefined;
+        const confidence = Number.isFinite(categoryScore) ? categoryScore : detection && detection.score;
+        return Number.isFinite(confidence) ? confidence : 0;
+      }
+
+      function drawFaceDetections(detections, clearTracks) {
         const bounds = stage.getBoundingClientRect();
         const displayWidth = bounds.width;
         const displayHeight = bounds.height;
-        if (!displayWidth || !displayHeight || !video.videoWidth || !video.videoHeight) return;
+        if (!displayWidth || !displayHeight || !video.videoWidth || !video.videoHeight) return 0;
         const pixelRatio = window.devicePixelRatio || 1;
         const canvasWidth = Math.round(displayWidth * pixelRatio);
         const canvasHeight = Math.round(displayHeight * pixelRatio);
@@ -2077,50 +2116,24 @@
         const scale = Math.max(displayWidth / video.videoWidth, displayHeight / video.videoHeight);
         const offsetX = (displayWidth - video.videoWidth * scale) / 2;
         const offsetY = (displayHeight - video.videoHeight * scale) / 2;
-        const threshold = Math.max(video.videoWidth, video.videoHeight) * .22;
+        const minimumMatchDistance = Math.max(video.videoWidth, video.videoHeight) * .035;
         const usedTrackIds = new Set();
         const tracks = [];
+        let confirmedCount = 0;
 
-        detections.forEach((detection) => {
-          const box = detection.boundingBox;
-          if (!box || !box.width || !box.height) return;
-          const boxX = box.originX === undefined ? box.x : box.originX;
-          const boxY = box.originY === undefined ? box.y : box.originY;
-          const centerX = boxX + box.width / 2;
-          const centerY = boxY + box.height / 2;
-          let closest = null;
-          let closestDistance = threshold;
-          previousFaceTracks.forEach((previous) => {
-            if (usedTrackIds.has(previous.id)) return;
-            const distance = Math.hypot(centerX - previous.centerX, centerY - previous.centerY);
-            if (distance < closestDistance) {
-              closest = previous;
-              closestDistance = distance;
-            }
-          });
-          const id = closest ? closest.id : nextFaceTrackId++;
-          if (closest) usedTrackIds.add(id);
-          const smooth = (previousValue, currentValue) => closest
-            ? previousValue * .65 + currentValue * .35
-            : currentValue;
-          const track = {
-            id: id,
-            x: smooth(closest && closest.x, boxX),
-            y: smooth(closest && closest.y, boxY),
-            width: smooth(closest && closest.width, box.width),
-            height: smooth(closest && closest.height, box.height),
-            centerX: centerX,
-            centerY: centerY
-          };
-          tracks.push(track);
+        const drawTrack = (track) => {
+          if (track.hits < 2) return;
+          confirmedCount += 1;
           const x = track.x * scale + offsetX;
           const y = track.y * scale + offsetY;
           const width = track.width * scale;
           const height = track.height * scale;
+          context.save();
+          context.globalAlpha = track.misses ? .48 : 1;
           context.strokeStyle = "#b7ff7c";
           context.lineWidth = Math.max(2, displayWidth / 240);
           context.strokeRect(x, y, width, height);
-          const label = `FACE ${id}`;
+          const label = `FACE ${track.id}`;
           context.font = "600 12px system-ui, sans-serif";
           const labelWidth = context.measureText(label).width + 14;
           const labelY = Math.max(0, y - 22);
@@ -2129,8 +2142,65 @@
           context.fillStyle = "#14200f";
           context.textBaseline = "middle";
           context.fillText(label, x + 7, labelY + 10);
-        });
+          context.restore();
+        };
+
+        if (!clearTracks) {
+          detections.forEach((detection) => {
+            const box = detection.boundingBox;
+            if (!box || !box.width || !box.height) return;
+            const boxX = box.originX === undefined ? box.x : box.originX;
+            const boxY = box.originY === undefined ? box.y : box.originY;
+            if (!Number.isFinite(boxX) || !Number.isFinite(boxY)) return;
+            const centerX = boxX + box.width / 2;
+            const centerY = boxY + box.height / 2;
+            const boxDiagonal = Math.hypot(box.width, box.height);
+            let closest = null;
+            let closestDistance = Math.max(minimumMatchDistance, boxDiagonal * .9);
+            previousFaceTracks.forEach((previous) => {
+              if (usedTrackIds.has(previous.id) || previous.misses > 1) return;
+              const previousSize = Math.hypot(previous.width, previous.height);
+              const sizeRatio = previousSize ? boxDiagonal / previousSize : 1;
+              if (sizeRatio < .5 || sizeRatio > 2) return;
+              const distance = Math.hypot(centerX - previous.centerX, centerY - previous.centerY);
+              if (distance < closestDistance) {
+                closest = previous;
+                closestDistance = distance;
+              }
+            });
+            const id = closest ? closest.id : nextFaceTrackId++;
+            if (closest) usedTrackIds.add(id);
+            const smooth = (previousValue, currentValue) => closest
+              ? previousValue * .72 + currentValue * .28
+              : currentValue;
+            const x = smooth(closest && closest.x, boxX);
+            const y = smooth(closest && closest.y, boxY);
+            const width = smooth(closest && closest.width, box.width);
+            const height = smooth(closest && closest.height, box.height);
+            const track = {
+              id: id,
+              x: x,
+              y: y,
+              width: width,
+              height: height,
+              centerX: x + width / 2,
+              centerY: y + height / 2,
+              hits: closest ? closest.misses ? 1 : closest.hits + 1 : 1,
+              misses: 0,
+              confidence: getFaceDetectionConfidence(detection)
+            };
+            tracks.push(track);
+            drawTrack(track);
+          });
+          previousFaceTracks.forEach((previous) => {
+            if (usedTrackIds.has(previous.id) || previous.misses >= 2) return;
+            const missedTrack = { ...previous, misses: previous.misses + 1 };
+            tracks.push(missedTrack);
+            drawTrack(missedTrack);
+          });
+        }
         previousFaceTracks = tracks;
+        return confirmedCount;
       }
 
       async function loadFaceVision() {
@@ -2165,7 +2235,7 @@
           const detector = await runtime.FaceDetector.createFromOptions(runtime.vision, {
             baseOptions: { modelAssetPath: model.modelAssetPath },
             runningMode: "VIDEO",
-            minDetectionConfidence: .5,
+            minDetectionConfidence: distanceProfile.minimumConfidence,
             minSuppressionThreshold: .3
           });
           if (generation !== faceTrackingGeneration || !faceTrackingToggle.checked) {
@@ -2184,24 +2254,60 @@
         const detector = faceDetector;
         faceStatus.textContent = `${model.label} ready for ${distanceProfile.label}. Tracking runs locally.`;
         lastFaceVideoTime = -1;
+        lastFaceDetectionAt = 0;
         const detectFrame = () => {
           if (generation !== faceTrackingGeneration || !faceDetector || !stream) return;
           try {
             const timestamp = performance.now();
-            if (video.readyState >= 2 && video.currentTime !== lastFaceVideoTime && timestamp - lastFaceDetectionAt >= 120) {
-              lastFaceVideoTime = video.currentTime;
-              lastFaceDetectionAt = timestamp;
-              const results = detector.detectForVideo(video, timestamp);
-              const detections = (results.detections || []).filter((detection) => {
-                const box = detection.boundingBox;
-                if (!box || !box.width || !box.height) return false;
-                const relativeFaceSize = Math.sqrt((box.width * box.height) / (video.videoWidth * video.videoHeight));
-                return Number.isFinite(relativeFaceSize) && relativeFaceSize >= distanceProfile.minimumFaceSize;
-              }).slice(0, Number(maxFacesSelect.value));
-              drawFaceDetections(detections);
-              faceStatus.textContent = detections.length
-                ? `Tracking ${detections.length} face${detections.length === 1 ? "" : "s"} at ${distanceProfile.label} locally with ${model.label}.`
-                : `Scanning ${distanceProfile.label} locally with ${model.label}; no matching faces detected.`;
+            if (timestamp - lastFaceDetectionAt >= 120) {
+              if (video.readyState >= 2 && video.currentTime !== lastFaceVideoTime) {
+                lastFaceVideoTime = video.currentTime;
+                lastFaceDetectionAt = timestamp;
+                const detectionScale = Math.min(1, 640 / Math.max(video.videoWidth, video.videoHeight));
+                const detectionWidth = Math.max(1, Math.round(video.videoWidth * detectionScale));
+                const detectionHeight = Math.max(1, Math.round(video.videoHeight * detectionScale));
+                if (!faceDetectionCanvas) {
+                  faceDetectionCanvas = document.createElement("canvas");
+                  faceDetectionContext = faceDetectionCanvas.getContext("2d");
+                }
+                if (!faceDetectionContext) throw new Error("Could not prepare the face tracking preview.");
+                if (faceDetectionCanvas.width !== detectionWidth || faceDetectionCanvas.height !== detectionHeight) {
+                  faceDetectionCanvas.width = detectionWidth;
+                  faceDetectionCanvas.height = detectionHeight;
+                }
+                faceDetectionContext.drawImage(video, 0, 0, detectionWidth, detectionHeight);
+                const results = detector.detectForVideo(faceDetectionCanvas, timestamp);
+                const scaleX = video.videoWidth / detectionWidth;
+                const scaleY = video.videoHeight / detectionHeight;
+                const detections = (results.detections || []).filter((detection) => {
+                  const box = detection.boundingBox;
+                  if (!box || !box.width || !box.height) return false;
+                  const relativeFaceSize = Math.sqrt((box.width * box.height) / (detectionWidth * detectionHeight));
+                  return relativeFaceSize >= distanceProfile.minimumFaceSize
+                    && getFaceDetectionConfidence(detection) >= distanceProfile.minimumConfidence;
+                }).map((detection) => {
+                  const box = detection.boundingBox;
+                  const originX = box.originX === undefined ? box.x : box.originX;
+                  const originY = box.originY === undefined ? box.y : box.originY;
+                  return {
+                    ...detection,
+                    boundingBox: {
+                      originX: originX * scaleX,
+                      originY: originY * scaleY,
+                      width: box.width * scaleX,
+                      height: box.height * scaleY
+                    }
+                  };
+                }).slice(0, Number(maxFacesSelect.value));
+                const confirmedFaces = drawFaceDetections(detections, false);
+                faceStatus.textContent = confirmedFaces
+                  ? `Tracking ${confirmedFaces} confirmed face${confirmedFaces === 1 ? "" : "s"} at ${distanceProfile.label} with ${model.label}.`
+                  : `Scanning ${distanceProfile.label} locally with ${model.label}; confirming stable faces.`;
+              } else if (timestamp - lastFaceDetectionAt >= 750) {
+                drawFaceDetections([], true);
+                lastFaceDetectionAt = timestamp;
+                faceStatus.textContent = "Camera frames stopped updating; face tracking cleared stale boxes.";
+              }
             }
           } catch (error) {
             if (generation !== faceTrackingGeneration) return;
@@ -2541,6 +2647,7 @@
         torchButton.disabled = true;
         autoFocusToggle.disabled = true;
         audioToggle.disabled = false;
+        syncSeparateAudioToggle();
         torchOn = false;
         torchButton.setAttribute("aria-pressed", "false");
         startButton.textContent = "Start camera";
@@ -2889,6 +2996,7 @@
         if (!recorder || recordingFinalizing) return;
         try {
           if (recorder.state === "recording") {
+            if (separateAudioRecorder && separateAudioRecorder.state === "recording") separateAudioRecorder.pause();
             recorder.pause();
             recordingElapsedMs += Date.now() - recordingSegmentStartedAt;
             recordingSegmentStartedAt = 0;
@@ -2898,6 +3006,7 @@
             releaseScreenWakeLock();
             setStatus("Recording paused. Resume to continue this same take, or stop to save it.", false);
           } else if (recorder.state === "paused") {
+            if (separateAudioRecorder && separateAudioRecorder.state === "paused") separateAudioRecorder.resume();
             recorder.resume();
             recordingSegmentStartedAt = Date.now();
             lastRecordingFrameAt = 0;
@@ -3374,6 +3483,127 @@
         if (lock) lock.release().catch(() => {});
       }
 
+      function cleanupSeparateAudioOutput() {
+        if (separateAudioUrl) URL.revokeObjectURL(separateAudioUrl);
+        separateAudioUrl = null;
+        separateAudioName = "";
+        recordedAudioPlayer.pause();
+        recordedAudioPlayer.removeAttribute("src");
+        recordedAudioPlayer.load();
+        recordedAudioPlayer.hidden = true;
+        downloadAudioButton.disabled = true;
+        recordedAudioPanel.hidden = true;
+        recordedAudioStatus.textContent = "A separate audio file will appear here after recording.";
+        recordedAudioStatus.classList.remove("error");
+      }
+
+      function syncSeparateAudioToggle() {
+        const audioTakeActive = separateAudioRecorder
+          && (separateAudioRecorder.state === "recording" || separateAudioRecorder.state === "paused");
+        separateAudioToggle.disabled = !audioToggle.checked || recordingFinalizing || Boolean(audioTakeActive);
+      }
+
+      function startSeparateAudioRecording(slate) {
+        if (!separateAudioToggle.checked || !audioToggle.checked) return Promise.resolve(null);
+
+        cleanupSeparateAudioOutput();
+        recordedAudioPanel.hidden = false;
+        recordedAudioStatus.textContent = "Recording a separate audio file with this video…";
+        const clonedTracks = [];
+        let audioStreamForTake = null;
+        let stoppedPromise = null;
+        let finishTake = null;
+
+        try {
+          const microphoneTracks = stream.getAudioTracks().filter((track) => track.readyState === "live");
+          if (!microphoneTracks.length) {
+            throw new Error("Microphone audio is unavailable for a separate recording.");
+          }
+          microphoneTracks.forEach((track) => clonedTracks.push(track.clone()));
+          audioStreamForTake = new MediaStream(clonedTracks);
+          const requestedMimeType = [
+            "audio/webm;codecs=opus",
+            "audio/mp4",
+            "audio/ogg;codecs=opus"
+          ].find((type) => MediaRecorder.isTypeSupported(type));
+          const activeAudioRecorder = requestedMimeType
+            ? new MediaRecorder(audioStreamForTake, { mimeType: requestedMimeType })
+            : new MediaRecorder(audioStreamForTake);
+          const chunks = [];
+          let takeError = null;
+          let settled = false;
+          let resolveStopped;
+          stoppedPromise = new Promise((resolve) => {
+            resolveStopped = resolve;
+          });
+
+          finishTake = (error) => {
+            if (settled) return;
+            settled = true;
+            const type = activeAudioRecorder.mimeType || requestedMimeType || "audio/webm";
+            const blob = new Blob(chunks, { type });
+            audioStreamForTake.getTracks().forEach((track) => track.stop());
+            if (separateAudioRecorder === activeAudioRecorder) separateAudioRecorder = null;
+            if (separateAudioStop === stopAudioTake) separateAudioStop = null;
+
+            if (blob.size) {
+              const extension = type.includes("mp4") ? "m4a" : type.includes("ogg") ? "ogg" : "webm";
+              separateAudioUrl = URL.createObjectURL(blob);
+              separateAudioName = makeRecordingFilename(extension, slate).replace(/\.[^.]+$/, `-audio.${extension}`);
+              recordedAudioPlayer.src = separateAudioUrl;
+              recordedAudioPlayer.hidden = false;
+              downloadAudioButton.disabled = false;
+              recordedAudioStatus.textContent = error
+                ? "Separate audio recording was interrupted; a partial audio file is available."
+                : "Separate audio is ready. Play it here or download it.";
+              recordedAudioStatus.classList.toggle("error", Boolean(error));
+            } else {
+              recordedAudioStatus.textContent = `Separate audio could not be saved: ${(error && error.message) || "the recording was empty."}`;
+              recordedAudioStatus.classList.add("error");
+            }
+            resolveStopped({ blob: blob.size ? blob : null, error: error || null });
+          };
+
+          const stopAudioTake = () => {
+            if (activeAudioRecorder.state !== "recording" && activeAudioRecorder.state !== "paused") {
+              return;
+            }
+            try {
+              activeAudioRecorder.stop();
+            } catch (error) {
+              takeError = error;
+              finishTake(error);
+            }
+          };
+
+          activeAudioRecorder.addEventListener("dataavailable", (event) => {
+            if (event.data && event.data.size) chunks.push(event.data);
+          });
+          activeAudioRecorder.addEventListener("error", (event) => {
+            takeError = event.error || new Error("The separate audio recorder reported an error.");
+            recordedAudioStatus.textContent = `Separate audio recording error: ${takeError.message}`;
+            recordedAudioStatus.classList.add("error");
+            stopAudioTake();
+          });
+          activeAudioRecorder.addEventListener("stop", () => finishTake(takeError), { once: true });
+
+          separateAudioRecorder = activeAudioRecorder;
+          separateAudioStop = stopAudioTake;
+          activeAudioRecorder.start(1000);
+          return stoppedPromise;
+        } catch (error) {
+          if (finishTake) {
+            finishTake(error);
+            return stoppedPromise;
+          }
+          clonedTracks.forEach((track) => track.stop());
+          if (audioStreamForTake) audioStreamForTake.getTracks().forEach((track) => track.stop());
+          recordedAudioStatus.textContent = `Separate audio could not start: ${error.message || "the browser rejected audio recording."}`;
+          recordedAudioStatus.classList.add("error");
+          return Promise.resolve({ blob: null, error: error });
+        }
+      }
+
       async function startRecording() {
         if (recordingFinalizing) return;
         if (!stream || !window.MediaRecorder) {
@@ -3381,6 +3611,7 @@
           return;
         }
         recordingFinalizing = true;
+        syncSeparateAudioToggle();
         captureButton.disabled = true;
         startButton.disabled = true;
         overlayStartButton.disabled = true;
@@ -3463,7 +3694,9 @@
             if (activeRecorder.state === "recording" || activeRecorder.state === "paused") stopRecording();
           });
           activeRecorder.addEventListener("stop", async () => {
+            if (separateAudioStop) separateAudioStop();
             releaseRecordingStream();
+            const separateAudioResult = await separateAudioStopPromise;
             const type = activeRecorder.mimeType || "video/webm";
             const extension = type.includes("mp4") ? "mp4" : "webm";
             const blob = new Blob(recordingChunks, { type });
@@ -3509,12 +3742,22 @@
             } else if (!recoveryToggle.checked) {
               recordingRecoveryState.textContent = "Off";
             }
+            if (!recordingError && blob.size && separateAudioResult) {
+              if (separateAudioResult.error) {
+                setStatus(separateAudioResult.blob
+                  ? "Video saved; the separate audio recording was interrupted and may be partial."
+                  : "Video saved, but a separate audio file could not be created.", true);
+              } else if (separateAudioResult.blob) {
+                setStatus("Video and separate audio are ready. Use the audio player or download button.", false);
+              }
+            }
             recordingChunks = [];
             recorder = null;
             recordingSlate = null;
             currentRecoveryTakeId = null;
             recordingFinalizing = false;
             recordingError = false;
+            syncSeparateAudioToggle();
             releaseScreenWakeLock();
             if (recoveryRefreshTimer) window.clearInterval(recoveryRefreshTimer);
             recoveryRefreshTimer = null;
@@ -3540,6 +3783,7 @@
             updateFilmSetup();
           }, { once: true });
           activeRecorder.start(1000);
+          separateAudioStopPromise = startSeparateAudioRecording(slate);
           captureButton.disabled = false;
           takeCounts.set(sceneNumber, takeNumber);
           sceneHud.textContent = `S${sceneNumber} · T${String(takeNumber).padStart(2, "0")}`;
@@ -3559,6 +3803,7 @@
           sceneSelect.disabled = true;
           shotSelect.disabled = true;
           slateToggle.disabled = true;
+          separateAudioToggle.disabled = true;
           startButton.disabled = true;
           overlayStartButton.disabled = true;
           switchCameraButton.disabled = true;
@@ -3592,6 +3837,7 @@
           recordingFinalizing = false;
           recoveryToggle.disabled = false;
           clearRecoveryButton.disabled = false;
+          syncSeparateAudioToggle();
           startButton.disabled = false;
           overlayStartButton.disabled = false;
           captureButton.disabled = !stream;
@@ -3606,8 +3852,10 @@
         }
         recordingSegmentStartedAt = 0;
         recordingFinalizing = true;
+        syncSeparateAudioToggle();
         captureButton.disabled = true;
         pauseRecordingButton.disabled = true;
+        if (separateAudioStop) separateAudioStop();
         recorder.stop();
         window.clearInterval(recordingInterval);
         recordingInterval = null;
@@ -3649,6 +3897,7 @@
       resetCameraControlsButton.addEventListener("click", resetCameraControls);
       recordingQualitySelect.addEventListener("change", applySelectedQuality);
       audioToggle.addEventListener("change", () => {
+        syncSeparateAudioToggle();
         updateAudioMonitorMessage(audioToggle.checked
           ? "Microphone audio will be monitored after the camera starts."
           : "Microphone monitor is off.", false);
@@ -3734,6 +3983,15 @@
         link.click();
         link.remove();
       });
+      downloadAudioButton.addEventListener("click", () => {
+        if (!separateAudioUrl) return;
+        const link = document.createElement("a");
+        link.href = separateAudioUrl;
+        link.download = separateAudioName;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+      });
       $("fullscreenButton").addEventListener("click", async () => {
         try {
           if (!document.fullscreenElement) await stage.requestFullscreen();
@@ -3756,6 +4014,7 @@
         if (recorder && recorder.state === "recording") requestScreenWakeLock();
       });
       window.addEventListener("pagehide", () => {
+        if (separateAudioStop) separateAudioStop();
         if (recorder && (recorder.state === "recording" || recorder.state === "paused")) recorder.stop();
         if (recoveryRefreshTimer) window.clearInterval(recoveryRefreshTimer);
         recoveryRefreshTimer = null;
@@ -3763,6 +4022,7 @@
         stopStream();
         releaseScreenWakeLock();
         cleanupCaptureUrl();
+        cleanupSeparateAudioOutput();
       });
       window.addEventListener("beforeunload", (event) => {
         if (!recorder || (recorder.state !== "recording" && recorder.state !== "paused")) return;
@@ -3775,6 +4035,7 @@
       updateAudioMonitorMessage(audioToggle.checked
         ? "Microphone monitor will start with the camera."
         : "Microphone monitor is off.", false);
+      syncSeparateAudioToggle();
       updateFilmSetup();
       updateFaceSupport();
       initializeRecoveryTools();
