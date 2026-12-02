@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#090d0b">
-  <meta name="description" content="A mobile-friendly camera with low-light enhancement, photo capture, and video recording.">
+  <meta name="description" content="A mobile-friendly camera with adjustable night looks, photo capture, and video recording.">
   <title>Fieldlight Camera</title>
   <style>
     :root {
@@ -103,15 +103,15 @@
     }
     .stage.is-live #cameraVideo { opacity: 1; }
     .stage.is-mirrored #cameraVideo { transform: scaleX(-1); }
-    .stage.night-mode #cameraVideo { filter: brightness(1.45) contrast(1.3) saturate(.45) sepia(.8) hue-rotate(52deg); }
+    .stage.night-mode #cameraVideo { filter: var(--night-look-filter, none); }
     .stage.night-mode::before {
       position: absolute;
       z-index: 1;
       inset: 0;
-      background: rgba(104, 255, 112, .09);
+      background: var(--night-look-overlay, rgba(104, 255, 112, .09));
       content: "";
       pointer-events: none;
-      mix-blend-mode: screen;
+      mix-blend-mode: var(--night-look-blend, screen);
     }
     .stage-overlay {
       position: absolute;
@@ -581,7 +581,7 @@
       </button>
 
       <div class="camera-toolbar right">
-        <button class="icon-button" id="nightButton" type="button" aria-label="Toggle low-light enhancement" aria-pressed="false" title="Toggle low-light enhancement">
+        <button class="icon-button" id="nightButton" type="button" aria-label="Toggle night look" aria-pressed="false" title="Toggle night look">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M20.2 15.1A8.5 8.5 0 0 1 8.9 3.8 8.6 8.6 0 1 0 20.2 15.1Z"/><path d="m16 4 .5 1.5L18 6l-1.5.5L16 8l-.5-1.5L14 6l1.5-.5z"/></svg>
         </button>
         <button class="icon-button" id="pauseRecordingButton" type="button" aria-label="Pause recording" title="Pause recording" hidden>
@@ -629,13 +629,25 @@
       </div>
       <div class="toggle-row">
         <div class="toggle-copy">
-          <strong>Low-light enhancement</strong>
-          <span>Applies to previews, photos, and recorded videos. Not infrared night vision.</span>
+          <strong>Night look</strong>
+          <span>Applies to preview, photos, and recorded video. This is a visual effect, not infrared night vision.</span>
         </div>
-        <label class="switch" aria-label="Low-light enhancement">
+        <label class="switch" aria-label="Night look">
           <input id="nightToggle" type="checkbox">
           <span class="switch-track"></span>
         </label>
+      </div>
+      <div>
+        <label class="setting-label" for="nightLookSelect"><span>Night look style</span></label>
+        <select class="setting-select" id="nightLookSelect">
+          <option value="boost">Green low-light boost</option>
+          <option value="day-for-night">Day-for-night · cool blue</option>
+        </select>
+        <small class="setting-help">Use Day-for-night in daylight to create a darker, cooler night-film look.</small>
+      </div>
+      <div>
+        <label class="setting-label" for="nightStrengthSlider"><span>Night look strength</span><output id="nightStrengthValue">70%</output></label>
+        <input id="nightStrengthSlider" type="range" min="0" max="100" step="1" value="70" aria-label="Night look strength">
       </div>
       <div class="toggle-row">
         <div class="toggle-copy">
@@ -962,6 +974,9 @@
       const nightButton = $("nightButton");
       const nightToggle = $("nightToggle");
       const nightChip = $("nightChip");
+      const nightLookSelect = $("nightLookSelect");
+      const nightStrengthSlider = $("nightStrengthSlider");
+      const nightStrengthValue = $("nightStrengthValue");
       const downloadButton = $("downloadButton");
       const photoModeButton = $("photoModeButton");
       const videoModeButton = $("videoModeButton");
@@ -1069,7 +1084,6 @@
       let cameraFacing = "environment";
       let nightVision = false;
       let recordingHadNightVision = false;
-      const nightVisionFilter = "brightness(1.45) contrast(1.3) saturate(.45) sepia(.8) hue-rotate(52deg)";
       let torchOn = false;
       let zoomLevel = 1;
       let latestCaptureUrl = null;
@@ -1262,8 +1276,37 @@
         statusLine.classList.toggle("error", Boolean(isError));
       }
 
+      function getNightLook() {
+        const strength = Math.min(1, Math.max(0, Number(nightStrengthSlider.value) / 100));
+        if (nightLookSelect.value === "day-for-night") {
+          return {
+            filter: `brightness(${(1 - .48 * strength).toFixed(2)}) contrast(${(1 + .18 * strength).toFixed(2)}) saturate(${(1 - .55 * strength).toFixed(2)}) hue-rotate(${(-8 * strength).toFixed(1)}deg)`,
+            overlay: `rgba(18, 30, 82, ${(0.45 * strength).toFixed(3)})`,
+            blend: "multiply",
+            label: "DAY-FOR-NIGHT"
+          };
+        }
+        return {
+          filter: `brightness(${(1 + .45 * strength).toFixed(2)}) contrast(${(1 + .3 * strength).toFixed(2)}) saturate(${(1 - .55 * strength).toFixed(2)}) sepia(${(.8 * strength).toFixed(2)}) hue-rotate(${(52 * strength).toFixed(1)}deg)`,
+          overlay: `rgba(104, 255, 112, ${(0.12 * strength).toFixed(3)})`,
+          blend: "screen",
+          label: "LOW-LIGHT BOOST"
+        };
+      }
+
+      function updateNightLook() {
+        const look = getNightLook();
+        nightStrengthValue.value = `${nightStrengthSlider.value}%`;
+        nightStrengthValue.textContent = `${nightStrengthSlider.value}%`;
+        stage.style.setProperty("--night-look-filter", look.filter);
+        stage.style.setProperty("--night-look-overlay", look.overlay);
+        stage.style.setProperty("--night-look-blend", look.blend);
+        nightChip.textContent = look.label;
+      }
+
       function setNightVision(enabled) {
         nightVision = enabled;
+        updateNightLook();
         stage.classList.toggle("night-mode", enabled);
         nightChip.hidden = !enabled;
         nightButton.setAttribute("aria-pressed", String(enabled));
@@ -1272,9 +1315,9 @@
         if (enabled && recordingActive) recordingHadNightVision = true;
         setStatus(enabled
           ? recordingActive
-            ? "Low-light enhancement is on and included in the recording."
-            : "Low-light enhancement is on. This is a visual filter, not infrared night vision."
-          : "Low-light enhancement is off.", false);
+            ? `${getNightLook().label === "DAY-FOR-NIGHT" ? "Day-for-night" : "Low-light boost"} is on and included in the recording.`
+            : `${getNightLook().label === "DAY-FOR-NIGHT" ? "Day-for-night" : "Low-light boost"} is on at ${nightStrengthSlider.value}%. This is a visual effect, not infrared night vision.`
+          : "Night look is off.", false);
       }
 
       function setMode(nextMode) {
@@ -2295,7 +2338,7 @@
           if (onComplete) onComplete();
           return;
         }
-        if (nightVision) context.filter = nightVisionFilter;
+        if (nightVision) context.filter = getNightLook().filter;
         if (cameraFacing === "user" && mirrorPhotoToggle.checked) {
           context.translate(canvas.width, 0);
           context.scale(-1, 1);
@@ -2311,6 +2354,14 @@
           canvas.width,
           canvas.height
         );
+        if (nightVision) {
+          const look = getNightLook();
+          context.save();
+          context.globalCompositeOperation = look.blend;
+          context.fillStyle = look.overlay;
+          context.fillRect(0, 0, canvas.width, canvas.height);
+          context.restore();
+        }
         const requestedMimeType = photoFormatSelect.value;
         const quality = Number(photoQualitySlider.value);
         const saveBlob = (blob) => {
@@ -2445,15 +2496,16 @@
         recordingContext.save();
         recordingContext.setTransform(1, 0, 0, 1, 0, 0);
         recordingContext.clearRect(0, 0, width, height);
-        recordingContext.filter = nightVision ? nightVisionFilter : "none";
+        const nightLook = nightVision ? getNightLook() : null;
+        recordingContext.filter = nightLook ? nightLook.filter : "none";
         recordingContext.translate(width / 2, height / 2);
         recordingContext.scale(cameraFacing === "user" ? -digitalZoom : digitalZoom, digitalZoom);
         recordingContext.drawImage(video, -width / 2, -height / 2, width, height);
         recordingContext.restore();
-        if (nightVision) {
+        if (nightLook) {
           recordingContext.save();
-          recordingContext.globalCompositeOperation = "screen";
-          recordingContext.fillStyle = "rgba(104, 255, 112, .09)";
+          recordingContext.globalCompositeOperation = nightLook.blend;
+          recordingContext.fillStyle = nightLook.overlay;
           recordingContext.fillRect(0, 0, width, height);
           recordingContext.restore();
         }
@@ -2992,7 +3044,7 @@
                 setStatus("Recording was interrupted; the available video was saved.", true);
               } else {
                 setStatus(recordingHadNightVision
-                  ? "Video recording with low-light enhancement downloaded."
+                  ? "Video recording with the selected night look downloaded."
                   : "Video recording downloaded.", false);
               }
             } else {
@@ -3092,7 +3144,7 @@
           }, 250);
           recoveryRefreshTimer = window.setInterval(refreshStorageEstimate, 15000);
           setStatus(nightVision
-            ? `Recording Scene ${sceneNumber}, Take ${String(takeNumber).padStart(2, "0")} with low-light enhancement. Tap the shutter to stop.`
+            ? `Recording Scene ${sceneNumber}, Take ${String(takeNumber).padStart(2, "0")} with ${getNightLook().label === "DAY-FOR-NIGHT" ? "day-for-night" : "low-light boost"}. Tap the shutter to stop.`
             : `Recording Scene ${sceneNumber}, Take ${String(takeNumber).padStart(2, "0")}. Tap the shutter to stop and download.`, false);
           requestScreenWakeLock();
         } catch (error) {
@@ -3151,6 +3203,8 @@
       torchButton.addEventListener("click", toggleTorch);
       nightButton.addEventListener("click", () => setNightVision(!nightVision));
       nightToggle.addEventListener("change", () => setNightVision(nightToggle.checked));
+      nightLookSelect.addEventListener("change", updateNightLook);
+      nightStrengthSlider.addEventListener("input", updateNightLook);
       autoFocusToggle.addEventListener("change", () => setAutofocus(autoFocusToggle.checked, true));
       exposureModeSelect.addEventListener("change", () => setExposureMode(true));
       exposureSlider.addEventListener("change", () => setExposureCompensation(true));
