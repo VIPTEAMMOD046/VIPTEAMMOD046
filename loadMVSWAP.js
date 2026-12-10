@@ -149,13 +149,25 @@ javascript:(async()=>{
     TRAVEL_HRS:     {},
     TRAVEL_DIST:    {},
     targetId:       null,
-    targetPassCode: null
+    targetPassCode: null,
+    targetSide:     null
   };
   window.__SWAPS = SWAPS;
+  const DEFAULT_VEHICLE_SWAPS = { ...SWAPS.VEHICLE };
+  const resetActiveSwapMaps = () => {
+    Object.keys(SWAPS).forEach(key => {
+      const map = SWAPS[key];
+      if (!map || typeof map !== 'object' || Array.isArray(map)) return;
+      Object.keys(map).forEach(source => { delete map[source]; });
+    });
+    Object.assign(SWAPS.VEHICLE, DEFAULT_VEHICLE_SWAPS);
+  };
 
   const DETAIL_CACHE = {};
   window.__DETAIL_CACHE = DETAIL_CACHE;
+  const detailCacheKey = (side, key) => `${side}:${String(key)}`;
   const EDITED_PDF_ROWS = new Map();
+  const getPdfEditKey = (side, id) => `${side || ''}:${String(id)}`;
 
   const TRANSIT_MINERALS = [
     { name: 'M-Sand' },
@@ -188,6 +200,16 @@ javascript:(async()=>{
   const DISP_FIELD_NAMES = [
     'dispatch_id', 'dispatch_no', 'dispatch_code', 'dispatch_number',
     'slip_no', 'reference_no', 'dc_no', 'challan_no'
+  ];
+  const PDF_EDIT_FIELDS = [
+    ...DISP_FIELD_NAMES,
+    'sp_no', 'vehicle_number', 'vehicle', 'quantity', 'vehicles',
+    'transit_number', 'epermit_number',
+    'transit_no', 'pass_code', 'driver_name', 'driver_license',
+    'driver_number', 'location', 'travel_via', 'mineral_name',
+    'mineral_name2', 'mineral_id', 'mineral_variety',
+    'consignee_name', 'consignee_address', 'travel_distance',
+    'travel_hours', 'start_datetime', 'end_datetime'
   ];
   const isStringDispatchId = (v) => typeof v === 'string' && /^[A-Za-z]/.test(v);
   const findDispatchField = (obj) => {
@@ -225,8 +247,52 @@ javascript:(async()=>{
     return `${match[1]}${incrementNumberDigits(match[2])}${match[3] || ''}`;
   };
 
+  const applyEditedPdfSnapshot = (row, snapshot) => {
+    if (!row || !snapshot) return false;
+    let updated = false;
+    PDF_EDIT_FIELDS.forEach(key => {
+      if (!Object.prototype.hasOwnProperty.call(snapshot, key)) return;
+      row[key] = key === 'vehicles' && Array.isArray(snapshot[key])
+        ? snapshot[key].map(vehicle => vehicle && typeof vehicle === 'object' ? { ...vehicle } : vehicle)
+        : snapshot[key];
+      updated = true;
+    });
+    return updated;
+  };
+
+  const isUniqueSelectedCode = (code, selectedRow) => {
+    const matches = listRows.filter(item =>
+      [item.pass_code, item.transit_no, item.dispatch_id]
+        .filter(Boolean)
+        .some(value => String(value) === code)
+    );
+    return matches.length === 1 && String(matches[0].id) === String(selectedRow.id);
+  };
+
+  const isSelectedSwapTarget = row => {
+    if (!row || SWAPS.targetId == null || SWAPS.targetSide !== currentSide) return false;
+    const selectedRow = listRows.find(item =>
+      item?.id != null && String(item.id) === String(SWAPS.targetId)
+    );
+    if (!selectedRow) return false;
+    const editedRow = EDITED_PDF_ROWS.get(getPdfEditKey(SWAPS.targetSide, SWAPS.targetId)) || selectedRow;
+    const rowCodes = [row.pass_code, row.transit_no, row.dispatch_id].filter(Boolean).map(String);
+    const targetCodes = [
+      SWAPS.targetPassCode,
+      selectedRow.pass_code, selectedRow.transit_no, selectedRow.dispatch_id,
+      editedRow.pass_code, editedRow.transit_no, editedRow.dispatch_id
+    ].filter(Boolean).map(String);
+    if (row.id != null && selectedRow.id != null) {
+      return String(row.id) === String(selectedRow.id);
+    }
+    return rowCodes.some(code =>
+      targetCodes.includes(code) && isUniqueSelectedCode(code, selectedRow)
+    );
+  };
+
   const applySwap = (r, label) => {
     if (!r || typeof r !== 'object') return false;
+    if (!isSelectedSwapTarget(r)) return false;
     let hit = false;
 
     const isTransitRow = !!r.pass_code || !!r.transit_id;
@@ -318,6 +384,9 @@ javascript:(async()=>{
       } catch {}
     }
 
+    const editedSnapshot = EDITED_PDF_ROWS.get(getPdfEditKey(SWAPS.targetSide, SWAPS.targetId));
+    if (editedSnapshot) hit = applyEditedPdfSnapshot(r, editedSnapshot) || hit;
+
     return hit;
   };
 
@@ -344,10 +413,13 @@ javascript:(async()=>{
           const row = res?.Data?.[0];
           if (row) {
             const ck = row.dispatch_id || row.pass_code || row.transit_no || row.id;
-            if (ck && !DETAIL_CACHE[ck]) {
-              DETAIL_CACHE[ck] = JSON.parse(JSON.stringify(row));
+            const cacheSide = isTransitEdit ? 'transit' : 'stone';
+            const cacheKey = detailCacheKey(cacheSide, ck);
+            if (ck && !DETAIL_CACHE[cacheKey]) {
+              DETAIL_CACHE[cacheKey] = JSON.parse(JSON.stringify(row));
             }
-            if (row.id != null && !DETAIL_CACHE[row.id]) DETAIL_CACHE[row.id] = DETAIL_CACHE[ck];
+            const idKey = detailCacheKey(cacheSide, row.id);
+            if (row.id != null && !DETAIL_CACHE[idKey]) DETAIL_CACHE[idKey] = DETAIL_CACHE[cacheKey];
             applySwap(row, label);
           }
           subscriber.next(res);
@@ -392,22 +464,30 @@ javascript:(async()=>{
   /* ═══════════════════════════════════════════════════════
      5. PDF DATA REFRESH
      ═══════════════════════════════════════════════════════ */
-  const syncEditedPdfRow = row => {
+  const syncEditedPdfRow = (row, allowSingleTarget = false) => {
     if (!row || typeof row !== 'object' || SWAPS.targetId == null) return false;
-    const matchesId = row.id != null && String(row.id) === String(SWAPS.targetId);
-    const rowCodes = [row.pass_code, row.transit_no, row.dispatch_id].filter(Boolean).map(String);
-    const matchesCode = SWAPS.targetPassCode != null &&
-      rowCodes.includes(String(SWAPS.targetPassCode));
-    if (!matchesId && !matchesCode) return false;
-
     const selectedRow = listRows.find(item =>
       item?.id != null && String(item.id) === String(SWAPS.targetId)
     );
     if (!selectedRow) return false;
 
+    const matchesId = row.id != null && String(row.id) === String(SWAPS.targetId);
+    const rowCodes = [row.pass_code, row.transit_no, row.dispatch_id].filter(Boolean).map(String);
+    const editedRow = EDITED_PDF_ROWS.get(getPdfEditKey(SWAPS.targetSide, SWAPS.targetId)) || selectedRow;
+    const targetCodes = [
+      SWAPS.targetPassCode,
+      selectedRow.pass_code, selectedRow.transit_no, selectedRow.dispatch_id,
+      editedRow.pass_code, editedRow.transit_no, editedRow.dispatch_id
+    ].filter(Boolean).map(String);
+    const matchesCode = row.id == null && rowCodes.some(code =>
+      targetCodes.includes(code) && isUniqueSelectedCode(code, selectedRow)
+    );
+    if (!matchesId && !matchesCode && !(allowSingleTarget && row.id == null && !rowCodes.length)) return false;
+
     const cacheKey = selectedRow.dispatch_id || selectedRow.pass_code ||
       selectedRow.transit_no || selectedRow.id;
-    const cached = DETAIL_CACHE[cacheKey] || DETAIL_CACHE[selectedRow.id];
+    const cached = DETAIL_CACHE[detailCacheKey(currentSide, cacheKey)] ||
+      DETAIL_CACHE[detailCacheKey(currentSide, selectedRow.id)];
     const activeEdit = editState.rowRef?.id != null &&
       String(editState.rowRef.id) === String(SWAPS.targetId)
       ? editState.cached
@@ -417,26 +497,9 @@ javascript:(async()=>{
       cached || {},
       activeEdit || {},
       selectedRow,
-      EDITED_PDF_ROWS.get(String(SWAPS.targetId)) || {}
+      EDITED_PDF_ROWS.get(getPdfEditKey(SWAPS.targetSide, SWAPS.targetId)) || {}
     );
-    const fields = [
-      ...DISP_FIELD_NAMES,
-      'sp_no', 'vehicle_number', 'vehicle', 'quantity', 'vehicles',
-      'transit_number', 'epermit_number',
-      'transit_no', 'pass_code', 'driver_name', 'driver_license',
-      'driver_number', 'location', 'travel_via', 'mineral_name',
-      'mineral_name2', 'mineral_id', 'mineral_variety',
-      'consignee_name', 'consignee_address', 'travel_distance',
-      'travel_hours', 'start_datetime', 'end_datetime'
-    ];
-
-    fields.forEach(key => {
-      if (Object.prototype.hasOwnProperty.call(source, key)) {
-        row[key] = key === 'vehicles' && Array.isArray(source[key])
-          ? source[key].map(vehicle => vehicle && typeof vehicle === 'object' ? { ...vehicle } : vehicle)
-          : source[key];
-      }
-    });
+    applyEditedPdfSnapshot(row, source);
 
     const permitField = currentSide === 'transit' ? 'transit_number' : 'epermit_number';
     const permitValue = currentSide === 'transit' ? transitPermitNumber : stonePermitNumber;
@@ -458,12 +521,12 @@ javascript:(async()=>{
     return true;
   };
 
-  const syncPdfRows = (value, seen = new WeakSet(), depth = 0) => {
+  const syncPdfRows = (value, seen = new WeakSet(), depth = 0, allowSingleTarget = false) => {
     if (!value || typeof value !== 'object' || depth > 6 || seen.has(value)) return;
     seen.add(value);
 
     if (Array.isArray(value)) {
-      value.forEach(item => syncPdfRows(item, seen, depth + 1));
+      value.forEach(item => syncPdfRows(item, seen, depth + 1, allowSingleTarget));
       return;
     }
 
@@ -475,12 +538,12 @@ javascript:(async()=>{
       'transit_number' in value ||
       'epermit_number' in value
     );
-    if (looksLikePass && syncEditedPdfRow(value)) return;
+    if (looksLikePass && syncEditedPdfRow(value, allowSingleTarget)) return;
 
     Object.keys(value).forEach(key => {
       const child = value[key];
       if (child && typeof child === 'object') {
-        syncPdfRows(child, seen, depth + 1);
+        syncPdfRows(child, seen, depth + 1, allowSingleTarget);
       }
     });
   };
@@ -535,26 +598,33 @@ javascript:(async()=>{
               const oldKeys = [fresh.dispatch_id, fresh.pass_code, fresh.transit_no].filter(Boolean);
               applySwap(fresh, 'pdf-refresh');
               const newKeys = [fresh.dispatch_id, fresh.pass_code, fresh.transit_no].filter(Boolean);
-
-              Object.assign(selectedRow, fresh);
-              [...new Set([...oldKeys, ...newKeys, fresh.id].filter(value => value != null))]
-                .forEach(key => { DETAIL_CACHE[key] = fresh; });
-
-              const editedSnapshot = Object.assign({}, fresh);
-              if (Array.isArray(fresh.vehicles)) {
-                editedSnapshot.vehicles = fresh.vehicles.map(vehicle =>
+              const editKey = getPdfEditKey(currentSide, rowId);
+              const pendingEdits = EDITED_PDF_ROWS.get(editKey);
+              const editedSnapshot = Object.assign({}, fresh, pendingEdits || {});
+              if (Array.isArray(editedSnapshot.vehicles)) {
+                editedSnapshot.vehicles = editedSnapshot.vehicles.map(vehicle =>
                   vehicle && typeof vehicle === 'object' ? { ...vehicle } : vehicle
                 );
               }
-              EDITED_PDF_ROWS.set(String(rowId), editedSnapshot);
+              Object.assign(selectedRow, editedSnapshot);
+              const editedKeys = [
+                editedSnapshot.dispatch_id,
+                editedSnapshot.pass_code,
+                editedSnapshot.transit_no,
+                editedSnapshot.id
+              ];
+              [...new Set([...oldKeys, ...newKeys, ...editedKeys].filter(value => value != null))]
+                .forEach(key => { DETAIL_CACHE[detailCacheKey(currentSide, key)] = editedSnapshot; });
+
+              EDITED_PDF_ROWS.set(editKey, editedSnapshot);
 
               if (String(editState.rowRef?.id) === String(rowId)) {
-                editState.cached = fresh;
+                editState.cached = editedSnapshot;
               }
 
               syncPdfRows(liveComp?.dataSource?.data);
               settled = true;
-              resolve(fresh);
+              resolve(editedSnapshot);
             } catch (error) {
               fail(error);
             }
@@ -570,6 +640,123 @@ javascript:(async()=>{
 
   const pdfHookedMethods = new WeakMap();
   const PDF_ORIGINAL_METHOD = '__swpOriginalPdfMethod';
+  const recentPdfHistoryWrites = new Map();
+  let pdfHookDepth = 0;
+  const getPdfHistoryRef = async () => {
+    const user = auth.currentUser;
+    if (!user?.uid) throw new Error('Sign in to save PDF history to Firebase');
+    if (typeof firebase.database !== 'function') {
+      await loadScript(firebaseScriptUrl('firebase-database'));
+    }
+    if (typeof firebaseApp.database !== 'function') {
+      throw new Error('Firebase Realtime Database did not initialize');
+    }
+    if (auth.currentUser?.uid !== user.uid) {
+      throw new Error('Firebase account changed before PDF history access');
+    }
+    return firebaseApp.database().ref(`users/${user.uid}/pdfHistory`);
+  };
+  const clonePdfHistoryValue = value => JSON.parse(JSON.stringify(value, (key, item) => {
+    if (typeof item === 'function' || typeof item === 'undefined') return undefined;
+    if (typeof item === 'bigint') return String(item);
+    return item;
+  }));
+  const getPdfHistorySignature = (side, data) => {
+    const serialized = JSON.stringify([side, data]);
+    let hash = 2166136261;
+    for (let index = 0; index < serialized.length; index++) {
+      hash = Math.imul(hash ^ serialized.charCodeAt(index), 16777619);
+    }
+    return `${side}:${(hash >>> 0).toString(36)}:${serialized.length}`;
+  };
+  const collectPdfPassRows = (value, rows = [], seen = new WeakSet(), depth = 0) => {
+    if (!value || typeof value !== 'object' || depth > 8 || seen.has(value)) return rows;
+    seen.add(value);
+    if (Array.isArray(value)) {
+      value.forEach(item => collectPdfPassRows(item, rows, seen, depth + 1));
+      return rows;
+    }
+    const looksLikePass = (
+      'vehicle_number' in value ||
+      'dispatch_id' in value ||
+      'pass_code' in value ||
+      'transit_id' in value ||
+      'transit_number' in value ||
+      'epermit_number' in value
+    );
+    if (looksLikePass) {
+      rows.push(value);
+      return rows;
+    }
+    Object.keys(value).forEach(key => collectPdfPassRows(value[key], rows, seen, depth + 1));
+    return rows;
+  };
+  const reportPdfHistoryError = error => {
+    console.error('[swap] PDF history save failed:', error);
+    const status = document.getElementById('__swpPdfHistoryStatus');
+    if (status) {
+      status.textContent = `PDF history save failed: ${error?.message || error}`;
+      status.className = 'swp-status swp-err';
+    }
+  };
+  const savePdfHistory = async (args, methodName) => {
+    const rows = collectPdfPassRows(args);
+    if (!rows.length && SWAPS.targetId != null) {
+      const selectedRow = listRows.find(row => String(row.id) === String(SWAPS.targetId));
+      if (selectedRow) rows.push(selectedRow);
+    }
+    const payloads = rows.length ? rows : [args];
+    const pdfData = clonePdfHistoryValue(args);
+    const sideFor = row => {
+      if (currentSide === 'stone' || currentSide === 'transit') return currentSide;
+      return row?.transit_id || row?.transit_number || row?.transit_no || row?.pass_code
+        ? 'transit'
+        : 'stone';
+    };
+    const historyRef = await getPdfHistoryRef();
+    let savedCount = 0;
+    let duplicateCount = 0;
+    for (const payload of payloads) {
+      const data = clonePdfHistoryValue(payload);
+      const side = sideFor(data);
+      const signature = getPdfHistorySignature(side, data);
+      if (recentPdfHistoryWrites.has(signature)) {
+        duplicateCount++;
+        continue;
+      }
+      const passCode = data?.pass_code || data?.transit_no || data?.dispatch_id || data?.sp_no || data?.id;
+      const record = {
+        savedAt: Date.now(),
+        side,
+        passCode: passCode == null ? 'PDF data' : String(passCode),
+        method: String(methodName),
+        isPass: rows.length > 0,
+        data,
+        pdfData
+      };
+      const write = historyRef.push().set(record);
+      recentPdfHistoryWrites.set(signature, write);
+      try {
+        await write;
+        savedCount++;
+      } catch (error) {
+        if (recentPdfHistoryWrites.get(signature) === write) recentPdfHistoryWrites.delete(signature);
+        throw error;
+      }
+      setTimeout(() => {
+        if (recentPdfHistoryWrites.get(signature) === write) recentPdfHistoryWrites.delete(signature);
+      }, 2000);
+    }
+    const rendered = await renderPdfHistory();
+    if (rendered) {
+      if (savedCount) {
+        setPdfHistoryStatus(`Saved ${savedCount} PDF history entr${savedCount === 1 ? 'y' : 'ies'} to Firebase.`, 'ok');
+      } else if (duplicateCount) {
+        setPdfHistoryStatus(`Skipped ${duplicateCount} duplicate PDF history entr${duplicateCount === 1 ? 'y' : 'ies'}.`, 'ok');
+      }
+    }
+  };
+
   const installPdfHooks = service => {
     if (!service || typeof service !== 'object') return;
 
@@ -597,8 +784,16 @@ javascript:(async()=>{
       const current = service[name];
       const original = current[PDF_ORIGINAL_METHOD] || current;
       const wrapped = function (...args) {
-        syncPdfRows(args);
-        return original.apply(this, args);
+        const outerPdfCall = pdfHookDepth === 0;
+        pdfHookDepth++;
+        try {
+          const passRows = collectPdfPassRows(args);
+          syncPdfRows(args, new WeakSet(), 0, passRows.length === 1);
+          if (outerPdfCall) savePdfHistory(args, name).catch(reportPdfHistoryError);
+          return original.apply(this, args);
+        } finally {
+          pdfHookDepth--;
+        }
       };
       Object.defineProperty(wrapped, PDF_ORIGINAL_METHOD, { value: original });
       service[name] = wrapped;
@@ -636,9 +831,13 @@ javascript:(async()=>{
             const row = res?.Data?.[0];
             if (!row) return;
             const ck = row.dispatch_id || row.pass_code || row.transit_no || row.id;
-            if (ck && !DETAIL_CACHE[ck]) {
-              DETAIL_CACHE[ck] = JSON.parse(JSON.stringify(row));
-              if (row.id != null && !DETAIL_CACHE[row.id]) DETAIL_CACHE[row.id] = DETAIL_CACHE[ck];
+            const cacheSide = /\/api\/edit\/transitpass/.test(url) ? 'transit' : 'stone';
+            const cacheKey = detailCacheKey(cacheSide, ck);
+            if (ck && !DETAIL_CACHE[cacheKey]) {
+              DETAIL_CACHE[cacheKey] = JSON.parse(JSON.stringify(row));
+              if (row.id != null) {
+                DETAIL_CACHE[detailCacheKey(cacheSide, row.id)] = DETAIL_CACHE[cacheKey];
+              }
             }
           } catch (e) {
             console.warn('[XHR-CACHE] parse failed:', e.message);
@@ -1316,6 +1515,7 @@ javascript:(async()=>{
           <button class="swp-tab swp-active" data-tab="swap">Swap</button>
           <button class="swp-tab" data-tab="mimas">LOGIN</button>
           <button class="swp-tab" data-tab="api">API <span id="__swpApiCount" style="color:#22c55e">0</span></button>
+          <button class="swp-tab" data-tab="history">History</button>
           <button class="swp-tab" data-tab="settings">${svgIcon('sliders', 11)} Settings</button>
         </div>
 
@@ -1490,6 +1690,18 @@ javascript:(async()=>{
           </div>
           <div class="swp-api-list" id="__swpApiList">
             <div class="swp-empty">No API calls captured yet</div>
+          </div>
+        </div>
+
+        <div class="swp-tabpane" data-pane="history">
+          <div class="swp-toolbar" style="flex-shrink:0">
+            <input class="swp-input" id="__swpPdfHistorySearch" placeholder="Search history" />
+            <button class="swp-btn" id="__swpPdfHistoryRefresh">${svgIcon('refresh', 13)} Refresh</button>
+          </div>
+          <div class="swp-hint">Saved to your Firebase account</div>
+          <div class="swp-status" id="__swpPdfHistoryStatus" role="status"></div>
+          <div class="swp-api-list" id="__swpPdfHistoryList">
+            <div class="swp-empty">Loading PDF history…</div>
           </div>
         </div>
 
@@ -1772,6 +1984,7 @@ javascript:(async()=>{
       tab.classList.add('swp-active');
       const pane = panel.querySelector(`.swp-tabpane[data-pane="${tab.dataset.tab}"]`);
       if (pane) pane.classList.add('swp-active');
+      if (tab.dataset.tab === 'history') renderPdfHistory();
     };
   });
 
@@ -2498,6 +2711,122 @@ javascript:(async()=>{
     setApiStatus('Current API log cleared', 'ok');
   };
 
+  const setPdfHistoryStatus = (message, kind = '') => {
+    const el = $('__swpPdfHistoryStatus');
+    if (!el) return;
+    renderStatus(el, message, kind);
+    el.className = 'swp-status' + (kind ? ' swp-' + kind : '');
+  };
+
+  let pdfHistoryEntries = [];
+  const renderPdfHistoryEntries = () => {
+    const listEl = $('__swpPdfHistoryList');
+    if (!listEl) return;
+    const query = $('__swpPdfHistorySearch').value.trim().toLowerCase();
+    const shown = pdfHistoryEntries.filter(entry => {
+      const searchable = [
+        entry.passCode,
+        entry.side,
+        entry.method,
+        new Date(entry.savedAt).toLocaleString()
+      ].join(' ').toLowerCase();
+      return !query || searchable.includes(query);
+    });
+    if (!shown.length) {
+      listEl.innerHTML = `<div class="swp-empty">${pdfHistoryEntries.length ? 'No history matches your search' : 'No PDF data saved yet'}</div>`;
+      return;
+    }
+    listEl.innerHTML = shown.map(entry => `
+      <div class="swp-api-row" data-known="${entry.side === 'transit' ? 'transit' : 'stone'}">
+        <div class="swp-api-head">
+          <span class="swp-api-method">${escapeApiHtml(String(entry.side || 'stone').toUpperCase())}</span>
+          <span class="swp-api-url">${escapeApiHtml(entry.passCode || 'PDF data')}</span>
+        </div>
+        <div class="swp-api-meta">${escapeApiHtml(new Date(entry.savedAt).toLocaleString())} · ${escapeApiHtml(entry.method || 'PDF')}</div>
+        <div class="swp-api-response-actions">
+          <button class="swp-btn swp-history-load" type="button" data-history-id="${escapeApiHtml(entry.id)}"${entry.isPass && entry.data?.id != null ? '' : ' disabled'}>Load into editor</button>
+          <button class="swp-btn swp-danger swp-history-delete" type="button" data-history-id="${escapeApiHtml(entry.id)}" data-history-code="${escapeApiHtml(entry.passCode || 'PDF data')}">Delete</button>
+        </div>
+      </div>
+    `).join('');
+  };
+
+  async function renderPdfHistory() {
+    const listEl = $('__swpPdfHistoryList');
+    if (!listEl) return;
+    try {
+      const snapshot = await (await getPdfHistoryRef()).once('value');
+      pdfHistoryEntries = Object.entries(snapshot.val() || {})
+        .filter(([, entry]) => entry && typeof entry === 'object')
+        .map(([id, entry]) => ({ id, ...entry }));
+      pdfHistoryEntries.sort((a, b) => Number(b.savedAt) - Number(a.savedAt));
+      renderPdfHistoryEntries();
+      return true;
+    } catch (error) {
+      pdfHistoryEntries = [];
+      listEl.innerHTML = '<div class="swp-empty">History unavailable — check status</div>';
+      setPdfHistoryStatus(`Could not load PDF history: ${error?.message || error}`, 'err');
+      return false;
+    }
+  }
+
+  async function loadPdfHistoryEntry(id) {
+    try {
+      if (isPageLocked('swap')) {
+        setPdfHistoryStatus('Swap page is locked by administrator', 'err');
+        return;
+      }
+      const snapshot = await (await getPdfHistoryRef()).child(String(id)).once('value');
+      const entry = snapshot.val();
+      if (!entry || !entry.isPass || !entry.data || typeof entry.data !== 'object' || entry.data.id == null) {
+        throw new Error('This PDF history entry has no loadable pass record');
+      }
+
+      currentSide = entry.side === 'transit' ? 'transit' : 'stone';
+      lockedSide = currentSide;
+      listRows = [entry.data];
+      renderSideBadge(currentSide);
+      updateButtonLocks();
+      const cacheKey = entry.data.dispatch_id || entry.data.pass_code ||
+        entry.data.transit_no || entry.data.id;
+      DETAIL_CACHE[detailCacheKey(currentSide, cacheKey)] = entry.data;
+      DETAIL_CACHE[detailCacheKey(currentSide, entry.data.id)] = entry.data;
+      const swapTab = panel.querySelector('.swp-tab[data-tab="swap"]');
+      if (swapTab) swapTab.click();
+      selectRow(entry.data, true);
+      setStatus(`Loaded saved ${currentSide} PDF data — adjust options and Apply to reuse`, 'ok');
+      setPdfHistoryStatus('History loaded into the editor.', 'ok');
+    } catch (error) {
+      setPdfHistoryStatus(`Could not load PDF history entry: ${error?.message || error}`, 'err');
+    }
+  }
+
+  async function deletePdfHistoryEntry(id, passCode) {
+    if (!window.confirm(`Delete PDF history for ${passCode}?`)) return;
+    try {
+      await (await getPdfHistoryRef()).child(String(id)).remove();
+      pdfHistoryEntries = pdfHistoryEntries.filter(entry => entry.id !== String(id));
+      renderPdfHistoryEntries();
+      setPdfHistoryStatus('PDF history entry deleted from Firebase.', 'ok');
+    } catch (error) {
+      setPdfHistoryStatus(`Could not delete PDF history entry: ${error?.message || error}`, 'err');
+    }
+  }
+
+  $('__swpPdfHistoryRefresh').onclick = () => renderPdfHistory();
+  $('__swpPdfHistorySearch').addEventListener('input', renderPdfHistoryEntries);
+  $('__swpPdfHistoryList').addEventListener('click', event => {
+    const loadButton = event.target.closest('.swp-history-load');
+    if (loadButton && !loadButton.disabled) {
+      loadPdfHistoryEntry(loadButton.dataset.historyId);
+      return;
+    }
+    const deleteButton = event.target.closest('.swp-history-delete');
+    if (deleteButton) {
+      deletePdfHistoryEntry(deleteButton.dataset.historyId, deleteButton.dataset.historyCode);
+    }
+  });
+
   /* ═══════════════════════════════════════════════════════
      16. SWAP LIST LOGIC
      ═══════════════════════════════════════════════════════ */
@@ -3101,21 +3430,36 @@ javascript:(async()=>{
     });
   };
 
-  const selectRow = (r) => {
+  const selectRow = (r, historyRestore = false) => {
     if (!r) return;
     if (isPageLocked('swap')) {
       setStatusList('Swap page is locked by administrator', 'err');
       return;
     }
-    SWAPS.targetId = getRowId(r);
+    const rowId = getRowId(r);
+    const targetChanged = String(SWAPS.targetId) !== String(rowId) ||
+      SWAPS.targetSide !== currentSide;
+    if (targetChanged || historyRestore) resetActiveSwapMaps();
+    SWAPS.targetId = rowId;
     SWAPS.targetPassCode = r.pass_code || r.transit_no || r.dispatch_id || null;
+    SWAPS.targetSide = currentSide;
+    if (historyRestore) {
+      const restored = Object.assign({}, r);
+      if (Array.isArray(r.vehicles)) {
+        restored.vehicles = r.vehicles.map(vehicle =>
+          vehicle && typeof vehicle === 'object' ? { ...vehicle } : vehicle
+        );
+      }
+      EDITED_PDF_ROWS.set(getPdfEditKey(currentSide, rowId), restored);
+    }
 
     $('__swpSel').textContent = getRowPassCode(r);
 
     const isTransit = currentSide === 'transit';
 
     const cacheKey = r.dispatch_id || r.pass_code || r.transit_no || r.id;
-    const cached = DETAIL_CACHE[cacheKey] || DETAIL_CACHE[r.id];
+    const cached = DETAIL_CACHE[detailCacheKey(currentSide, cacheKey)] ||
+      DETAIL_CACHE[detailCacheKey(currentSide, r.id)];
     const src = cached || r;
     const autoNumberWarnings = [];
     const setPassNumberInput = (id, value, enabled, side, label) => {
@@ -3157,11 +3501,11 @@ javascript:(async()=>{
     /* stone: dispatch_id is a string like DISP… — use it as the dispatch number */
     setPassNumberInput(
       '__swpTn', src.transit_no || src.pass_code,
-      isTransit && autoTransitNumberEnabled, 'transit', 'Transit'
+      !historyRestore && isTransit && autoTransitNumberEnabled, 'transit', 'Transit'
     );
     setPassNumberInput(
       '__swpDisp', readDispatchNo(src),
-      !isTransit && autoDispatchNumberEnabled, 'stone', 'Dispatch'
+      !historyRestore && !isTransit && autoDispatchNumberEnabled, 'stone', 'Dispatch'
     );
 
     $('__swpDist').value  = editState.originalDistance;
@@ -3230,8 +3574,13 @@ javascript:(async()=>{
                 return;
               }
               const ck = d.dispatch_id || d.pass_code || d.transit_no || d.id;
-              if (ck && !DETAIL_CACHE[ck]) DETAIL_CACHE[ck] = JSON.parse(JSON.stringify(d));
-              if (d.id != null && !DETAIL_CACHE[d.id]) DETAIL_CACHE[d.id] = DETAIL_CACHE[ck];
+              const detailsCacheKey = detailCacheKey(currentSide, ck);
+              if (ck && !DETAIL_CACHE[detailsCacheKey]) {
+                DETAIL_CACHE[detailsCacheKey] = JSON.parse(JSON.stringify(d));
+              }
+              if (d.id != null && !DETAIL_CACHE[detailCacheKey(currentSide, d.id)]) {
+                DETAIL_CACHE[detailCacheKey(currentSide, d.id)] = DETAIL_CACHE[detailsCacheKey];
+              }
 
               editState.cached = d;
               editState.originalDistance = String(d.travel_distance ?? '');
@@ -3376,6 +3725,12 @@ javascript:(async()=>{
       return;
     }
 
+    if (currentSide !== side) {
+      resetActiveSwapMaps();
+      SWAPS.targetId = null;
+      SWAPS.targetPassCode = null;
+      SWAPS.targetSide = null;
+    }
     currentSide = side;
     renderSideBadge(side);
     setStatusList(`loading ${side}…`, '');
@@ -3590,7 +3945,8 @@ javascript:(async()=>{
     if (!r) { setStatus('select a row first', 'err'); return; }
     const isTransit = currentSide === 'transit';
     const cacheKey = r.dispatch_id || r.pass_code || r.transit_no || r.id;
-    const cached = DETAIL_CACHE[cacheKey] || DETAIL_CACHE[r.id];
+    const cached = DETAIL_CACHE[detailCacheKey(currentSide, cacheKey)] ||
+      DETAIL_CACHE[detailCacheKey(currentSide, r.id)];
     const sp    = $('__swpSp').value.trim();
     const veh   = $('__swpVeh').value.trim();
     const vtype = $('__swpVType').value.trim();
@@ -3848,8 +4204,12 @@ javascript:(async()=>{
     }
 
     const pdfCacheKey = r.dispatch_id || r.pass_code || r.transit_no || r.id;
-    const pdfCached = DETAIL_CACHE[pdfCacheKey] || DETAIL_CACHE[r.id] || cached;
-    EDITED_PDF_ROWS.set(String(SWAPS.targetId), Object.assign({}, pdfCached || {}, r));
+    const pdfCached = DETAIL_CACHE[detailCacheKey(currentSide, pdfCacheKey)] ||
+      DETAIL_CACHE[detailCacheKey(currentSide, r.id)] || cached;
+    EDITED_PDF_ROWS.set(
+      getPdfEditKey(SWAPS.targetSide, SWAPS.targetId),
+      Object.assign({}, pdfCached || {}, r)
+    );
     const pdfRefresh = changes.length
       ? refreshSelectedPdfRow(r.id).then(
         () => true,
@@ -3888,6 +4248,8 @@ javascript:(async()=>{
   $('__swpClear').onclick = () => {
     SWAPS.targetId = null;
     SWAPS.targetPassCode = null;
+    SWAPS.targetSide = null;
+    resetActiveSwapMaps();
     teardownLiveForm();
     editState.rowRef = null;
     editState.cached = null;
