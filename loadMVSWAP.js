@@ -44,7 +44,13 @@ javascript:(async()=>{
       throw new Error('Firebase app/auth compat SDK did not initialize');
     }
   } catch (e) {
-    alert('Firebase SDK load failed (CSP?).');
+    const message = e?.message || String(e);
+    console.error('[swap] Firebase SDK initialization failed:', message);
+    alert(
+      `Firebase SDK could not load: ${message}\n\n` +
+      'If the page Content Security Policy blocked it, the site administrator must allow ' +
+      'https://www.gstatic.com/firebasejs/ in script-src and Firebase endpoints in connect-src.'
+    );
     return;
   }
   const firebaseApp = firebase.apps.find(app =>
@@ -149,25 +155,13 @@ javascript:(async()=>{
     TRAVEL_HRS:     {},
     TRAVEL_DIST:    {},
     targetId:       null,
-    targetPassCode: null,
-    targetSide:     null
+    targetPassCode: null
   };
   window.__SWAPS = SWAPS;
-  const DEFAULT_VEHICLE_SWAPS = { ...SWAPS.VEHICLE };
-  const resetActiveSwapMaps = () => {
-    Object.keys(SWAPS).forEach(key => {
-      const map = SWAPS[key];
-      if (!map || typeof map !== 'object' || Array.isArray(map)) return;
-      Object.keys(map).forEach(source => { delete map[source]; });
-    });
-    Object.assign(SWAPS.VEHICLE, DEFAULT_VEHICLE_SWAPS);
-  };
 
   const DETAIL_CACHE = {};
   window.__DETAIL_CACHE = DETAIL_CACHE;
-  const detailCacheKey = (side, key) => `${side}:${String(key)}`;
   const EDITED_PDF_ROWS = new Map();
-  const getPdfEditKey = (side, id) => `${side || ''}:${String(id)}`;
 
   const TRANSIT_MINERALS = [
     { name: 'M-Sand' },
@@ -200,16 +194,6 @@ javascript:(async()=>{
   const DISP_FIELD_NAMES = [
     'dispatch_id', 'dispatch_no', 'dispatch_code', 'dispatch_number',
     'slip_no', 'reference_no', 'dc_no', 'challan_no'
-  ];
-  const PDF_EDIT_FIELDS = [
-    ...DISP_FIELD_NAMES,
-    'sp_no', 'vehicle_number', 'vehicle', 'quantity', 'vehicles',
-    'transit_number', 'epermit_number',
-    'transit_no', 'pass_code', 'driver_name', 'driver_license',
-    'driver_number', 'location', 'travel_via', 'mineral_name',
-    'mineral_name2', 'mineral_id', 'mineral_variety',
-    'consignee_name', 'consignee_address', 'travel_distance',
-    'travel_hours', 'start_datetime', 'end_datetime'
   ];
   const isStringDispatchId = (v) => typeof v === 'string' && /^[A-Za-z]/.test(v);
   const findDispatchField = (obj) => {
@@ -247,52 +231,8 @@ javascript:(async()=>{
     return `${match[1]}${incrementNumberDigits(match[2])}${match[3] || ''}`;
   };
 
-  const applyEditedPdfSnapshot = (row, snapshot) => {
-    if (!row || !snapshot) return false;
-    let updated = false;
-    PDF_EDIT_FIELDS.forEach(key => {
-      if (!Object.prototype.hasOwnProperty.call(snapshot, key)) return;
-      row[key] = key === 'vehicles' && Array.isArray(snapshot[key])
-        ? snapshot[key].map(vehicle => vehicle && typeof vehicle === 'object' ? { ...vehicle } : vehicle)
-        : snapshot[key];
-      updated = true;
-    });
-    return updated;
-  };
-
-  const isUniqueSelectedCode = (code, selectedRow) => {
-    const matches = listRows.filter(item =>
-      [item.pass_code, item.transit_no, item.dispatch_id]
-        .filter(Boolean)
-        .some(value => String(value) === code)
-    );
-    return matches.length === 1 && String(matches[0].id) === String(selectedRow.id);
-  };
-
-  const isSelectedSwapTarget = row => {
-    if (!row || SWAPS.targetId == null || SWAPS.targetSide !== currentSide) return false;
-    const selectedRow = listRows.find(item =>
-      item?.id != null && String(item.id) === String(SWAPS.targetId)
-    );
-    if (!selectedRow) return false;
-    const editedRow = EDITED_PDF_ROWS.get(getPdfEditKey(SWAPS.targetSide, SWAPS.targetId)) || selectedRow;
-    const rowCodes = [row.pass_code, row.transit_no, row.dispatch_id].filter(Boolean).map(String);
-    const targetCodes = [
-      SWAPS.targetPassCode,
-      selectedRow.pass_code, selectedRow.transit_no, selectedRow.dispatch_id,
-      editedRow.pass_code, editedRow.transit_no, editedRow.dispatch_id
-    ].filter(Boolean).map(String);
-    if (row.id != null && selectedRow.id != null) {
-      return String(row.id) === String(selectedRow.id);
-    }
-    return rowCodes.some(code =>
-      targetCodes.includes(code) && isUniqueSelectedCode(code, selectedRow)
-    );
-  };
-
   const applySwap = (r, label) => {
     if (!r || typeof r !== 'object') return false;
-    if (!isSelectedSwapTarget(r)) return false;
     let hit = false;
 
     const isTransitRow = !!r.pass_code || !!r.transit_id;
@@ -384,9 +324,6 @@ javascript:(async()=>{
       } catch {}
     }
 
-    const editedSnapshot = EDITED_PDF_ROWS.get(getPdfEditKey(SWAPS.targetSide, SWAPS.targetId));
-    if (editedSnapshot) hit = applyEditedPdfSnapshot(r, editedSnapshot) || hit;
-
     return hit;
   };
 
@@ -413,13 +350,10 @@ javascript:(async()=>{
           const row = res?.Data?.[0];
           if (row) {
             const ck = row.dispatch_id || row.pass_code || row.transit_no || row.id;
-            const cacheSide = isTransitEdit ? 'transit' : 'stone';
-            const cacheKey = detailCacheKey(cacheSide, ck);
-            if (ck && !DETAIL_CACHE[cacheKey]) {
-              DETAIL_CACHE[cacheKey] = JSON.parse(JSON.stringify(row));
+            if (ck && !DETAIL_CACHE[ck]) {
+              DETAIL_CACHE[ck] = JSON.parse(JSON.stringify(row));
             }
-            const idKey = detailCacheKey(cacheSide, row.id);
-            if (row.id != null && !DETAIL_CACHE[idKey]) DETAIL_CACHE[idKey] = DETAIL_CACHE[cacheKey];
+            if (row.id != null && !DETAIL_CACHE[row.id]) DETAIL_CACHE[row.id] = DETAIL_CACHE[ck];
             applySwap(row, label);
           }
           subscriber.next(res);
@@ -464,30 +398,22 @@ javascript:(async()=>{
   /* ═══════════════════════════════════════════════════════
      5. PDF DATA REFRESH
      ═══════════════════════════════════════════════════════ */
-  const syncEditedPdfRow = (row, allowSingleTarget = false) => {
+  const syncEditedPdfRow = row => {
     if (!row || typeof row !== 'object' || SWAPS.targetId == null) return false;
+    const matchesId = row.id != null && String(row.id) === String(SWAPS.targetId);
+    const rowCodes = [row.pass_code, row.transit_no, row.dispatch_id].filter(Boolean).map(String);
+    const matchesCode = SWAPS.targetPassCode != null &&
+      rowCodes.includes(String(SWAPS.targetPassCode));
+    if (!matchesId && !matchesCode) return false;
+
     const selectedRow = listRows.find(item =>
       item?.id != null && String(item.id) === String(SWAPS.targetId)
     );
     if (!selectedRow) return false;
 
-    const matchesId = row.id != null && String(row.id) === String(SWAPS.targetId);
-    const rowCodes = [row.pass_code, row.transit_no, row.dispatch_id].filter(Boolean).map(String);
-    const editedRow = EDITED_PDF_ROWS.get(getPdfEditKey(SWAPS.targetSide, SWAPS.targetId)) || selectedRow;
-    const targetCodes = [
-      SWAPS.targetPassCode,
-      selectedRow.pass_code, selectedRow.transit_no, selectedRow.dispatch_id,
-      editedRow.pass_code, editedRow.transit_no, editedRow.dispatch_id
-    ].filter(Boolean).map(String);
-    const matchesCode = row.id == null && rowCodes.some(code =>
-      targetCodes.includes(code) && isUniqueSelectedCode(code, selectedRow)
-    );
-    if (!matchesId && !matchesCode && !(allowSingleTarget && row.id == null && !rowCodes.length)) return false;
-
     const cacheKey = selectedRow.dispatch_id || selectedRow.pass_code ||
       selectedRow.transit_no || selectedRow.id;
-    const cached = DETAIL_CACHE[detailCacheKey(currentSide, cacheKey)] ||
-      DETAIL_CACHE[detailCacheKey(currentSide, selectedRow.id)];
+    const cached = DETAIL_CACHE[cacheKey] || DETAIL_CACHE[selectedRow.id];
     const activeEdit = editState.rowRef?.id != null &&
       String(editState.rowRef.id) === String(SWAPS.targetId)
       ? editState.cached
@@ -497,9 +423,26 @@ javascript:(async()=>{
       cached || {},
       activeEdit || {},
       selectedRow,
-      EDITED_PDF_ROWS.get(getPdfEditKey(SWAPS.targetSide, SWAPS.targetId)) || {}
+      EDITED_PDF_ROWS.get(String(SWAPS.targetId)) || {}
     );
-    applyEditedPdfSnapshot(row, source);
+    const fields = [
+      ...DISP_FIELD_NAMES,
+      'sp_no', 'vehicle_number', 'vehicle', 'quantity', 'vehicles',
+      'transit_number', 'epermit_number',
+      'transit_no', 'pass_code', 'driver_name', 'driver_license',
+      'driver_number', 'location', 'travel_via', 'mineral_name',
+      'mineral_name2', 'mineral_id', 'mineral_variety',
+      'consignee_name', 'consignee_address', 'travel_distance',
+      'travel_hours', 'start_datetime', 'end_datetime'
+    ];
+
+    fields.forEach(key => {
+      if (Object.prototype.hasOwnProperty.call(source, key)) {
+        row[key] = key === 'vehicles' && Array.isArray(source[key])
+          ? source[key].map(vehicle => vehicle && typeof vehicle === 'object' ? { ...vehicle } : vehicle)
+          : source[key];
+      }
+    });
 
     const permitField = currentSide === 'transit' ? 'transit_number' : 'epermit_number';
     const permitValue = currentSide === 'transit' ? transitPermitNumber : stonePermitNumber;
@@ -521,12 +464,12 @@ javascript:(async()=>{
     return true;
   };
 
-  const syncPdfRows = (value, seen = new WeakSet(), depth = 0, allowSingleTarget = false) => {
+  const syncPdfRows = (value, seen = new WeakSet(), depth = 0) => {
     if (!value || typeof value !== 'object' || depth > 6 || seen.has(value)) return;
     seen.add(value);
 
     if (Array.isArray(value)) {
-      value.forEach(item => syncPdfRows(item, seen, depth + 1, allowSingleTarget));
+      value.forEach(item => syncPdfRows(item, seen, depth + 1));
       return;
     }
 
@@ -538,12 +481,12 @@ javascript:(async()=>{
       'transit_number' in value ||
       'epermit_number' in value
     );
-    if (looksLikePass && syncEditedPdfRow(value, allowSingleTarget)) return;
+    if (looksLikePass && syncEditedPdfRow(value)) return;
 
     Object.keys(value).forEach(key => {
       const child = value[key];
       if (child && typeof child === 'object') {
-        syncPdfRows(child, seen, depth + 1, allowSingleTarget);
+        syncPdfRows(child, seen, depth + 1);
       }
     });
   };
@@ -598,33 +541,26 @@ javascript:(async()=>{
               const oldKeys = [fresh.dispatch_id, fresh.pass_code, fresh.transit_no].filter(Boolean);
               applySwap(fresh, 'pdf-refresh');
               const newKeys = [fresh.dispatch_id, fresh.pass_code, fresh.transit_no].filter(Boolean);
-              const editKey = getPdfEditKey(currentSide, rowId);
-              const pendingEdits = EDITED_PDF_ROWS.get(editKey);
-              const editedSnapshot = Object.assign({}, fresh, pendingEdits || {});
-              if (Array.isArray(editedSnapshot.vehicles)) {
-                editedSnapshot.vehicles = editedSnapshot.vehicles.map(vehicle =>
+
+              Object.assign(selectedRow, fresh);
+              [...new Set([...oldKeys, ...newKeys, fresh.id].filter(value => value != null))]
+                .forEach(key => { DETAIL_CACHE[key] = fresh; });
+
+              const editedSnapshot = Object.assign({}, fresh);
+              if (Array.isArray(fresh.vehicles)) {
+                editedSnapshot.vehicles = fresh.vehicles.map(vehicle =>
                   vehicle && typeof vehicle === 'object' ? { ...vehicle } : vehicle
                 );
               }
-              Object.assign(selectedRow, editedSnapshot);
-              const editedKeys = [
-                editedSnapshot.dispatch_id,
-                editedSnapshot.pass_code,
-                editedSnapshot.transit_no,
-                editedSnapshot.id
-              ];
-              [...new Set([...oldKeys, ...newKeys, ...editedKeys].filter(value => value != null))]
-                .forEach(key => { DETAIL_CACHE[detailCacheKey(currentSide, key)] = editedSnapshot; });
-
-              EDITED_PDF_ROWS.set(editKey, editedSnapshot);
+              EDITED_PDF_ROWS.set(String(rowId), editedSnapshot);
 
               if (String(editState.rowRef?.id) === String(rowId)) {
-                editState.cached = editedSnapshot;
+                editState.cached = fresh;
               }
 
               syncPdfRows(liveComp?.dataSource?.data);
               settled = true;
-              resolve(editedSnapshot);
+              resolve(fresh);
             } catch (error) {
               fail(error);
             }
@@ -642,121 +578,6 @@ javascript:(async()=>{
   const PDF_ORIGINAL_METHOD = '__swpOriginalPdfMethod';
   const recentPdfHistoryWrites = new Map();
   let pdfHookDepth = 0;
-  const getPdfHistoryRef = async () => {
-    const user = auth.currentUser;
-    if (!user?.uid) throw new Error('Sign in to save PDF history to Firebase');
-    if (typeof firebase.database !== 'function') {
-      await loadScript(firebaseScriptUrl('firebase-database'));
-    }
-    if (typeof firebaseApp.database !== 'function') {
-      throw new Error('Firebase Realtime Database did not initialize');
-    }
-    if (auth.currentUser?.uid !== user.uid) {
-      throw new Error('Firebase account changed before PDF history access');
-    }
-    return firebaseApp.database().ref(`users/${user.uid}/pdfHistory`);
-  };
-  const clonePdfHistoryValue = value => JSON.parse(JSON.stringify(value, (key, item) => {
-    if (typeof item === 'function' || typeof item === 'undefined') return undefined;
-    if (typeof item === 'bigint') return String(item);
-    return item;
-  }));
-  const getPdfHistorySignature = (side, data) => {
-    const serialized = JSON.stringify([side, data]);
-    let hash = 2166136261;
-    for (let index = 0; index < serialized.length; index++) {
-      hash = Math.imul(hash ^ serialized.charCodeAt(index), 16777619);
-    }
-    return `${side}:${(hash >>> 0).toString(36)}:${serialized.length}`;
-  };
-  const collectPdfPassRows = (value, rows = [], seen = new WeakSet(), depth = 0) => {
-    if (!value || typeof value !== 'object' || depth > 8 || seen.has(value)) return rows;
-    seen.add(value);
-    if (Array.isArray(value)) {
-      value.forEach(item => collectPdfPassRows(item, rows, seen, depth + 1));
-      return rows;
-    }
-    const looksLikePass = (
-      'vehicle_number' in value ||
-      'dispatch_id' in value ||
-      'pass_code' in value ||
-      'transit_id' in value ||
-      'transit_number' in value ||
-      'epermit_number' in value
-    );
-    if (looksLikePass) {
-      rows.push(value);
-      return rows;
-    }
-    Object.keys(value).forEach(key => collectPdfPassRows(value[key], rows, seen, depth + 1));
-    return rows;
-  };
-  const reportPdfHistoryError = error => {
-    console.error('[swap] PDF history save failed:', error);
-    const status = document.getElementById('__swpPdfHistoryStatus');
-    if (status) {
-      status.textContent = `PDF history save failed: ${error?.message || error}`;
-      status.className = 'swp-status swp-err';
-    }
-  };
-  const savePdfHistory = async (args, methodName) => {
-    const rows = collectPdfPassRows(args);
-    if (!rows.length && SWAPS.targetId != null) {
-      const selectedRow = listRows.find(row => String(row.id) === String(SWAPS.targetId));
-      if (selectedRow) rows.push(selectedRow);
-    }
-    const payloads = rows.length ? rows : [args];
-    const pdfData = clonePdfHistoryValue(args);
-    const sideFor = row => {
-      if (currentSide === 'stone' || currentSide === 'transit') return currentSide;
-      return row?.transit_id || row?.transit_number || row?.transit_no || row?.pass_code
-        ? 'transit'
-        : 'stone';
-    };
-    const historyRef = await getPdfHistoryRef();
-    let savedCount = 0;
-    let duplicateCount = 0;
-    for (const payload of payloads) {
-      const data = clonePdfHistoryValue(payload);
-      const side = sideFor(data);
-      const signature = getPdfHistorySignature(side, data);
-      if (recentPdfHistoryWrites.has(signature)) {
-        duplicateCount++;
-        continue;
-      }
-      const passCode = data?.pass_code || data?.transit_no || data?.dispatch_id || data?.sp_no || data?.id;
-      const record = {
-        savedAt: Date.now(),
-        side,
-        passCode: passCode == null ? 'PDF data' : String(passCode),
-        method: String(methodName),
-        isPass: rows.length > 0,
-        data,
-        pdfData
-      };
-      const write = historyRef.push().set(record);
-      recentPdfHistoryWrites.set(signature, write);
-      try {
-        await write;
-        savedCount++;
-      } catch (error) {
-        if (recentPdfHistoryWrites.get(signature) === write) recentPdfHistoryWrites.delete(signature);
-        throw error;
-      }
-      setTimeout(() => {
-        if (recentPdfHistoryWrites.get(signature) === write) recentPdfHistoryWrites.delete(signature);
-      }, 2000);
-    }
-    const rendered = await renderPdfHistory();
-    if (rendered) {
-      if (savedCount) {
-        setPdfHistoryStatus(`Saved ${savedCount} PDF history entr${savedCount === 1 ? 'y' : 'ies'} to Firebase.`, 'ok');
-      } else if (duplicateCount) {
-        setPdfHistoryStatus(`Skipped ${duplicateCount} duplicate PDF history entr${duplicateCount === 1 ? 'y' : 'ies'}.`, 'ok');
-      }
-    }
-  };
-
   const installPdfHooks = service => {
     if (!service || typeof service !== 'object') return;
 
@@ -831,13 +652,9 @@ javascript:(async()=>{
             const row = res?.Data?.[0];
             if (!row) return;
             const ck = row.dispatch_id || row.pass_code || row.transit_no || row.id;
-            const cacheSide = /\/api\/edit\/transitpass/.test(url) ? 'transit' : 'stone';
-            const cacheKey = detailCacheKey(cacheSide, ck);
-            if (ck && !DETAIL_CACHE[cacheKey]) {
-              DETAIL_CACHE[cacheKey] = JSON.parse(JSON.stringify(row));
-              if (row.id != null) {
-                DETAIL_CACHE[detailCacheKey(cacheSide, row.id)] = DETAIL_CACHE[cacheKey];
-              }
+            if (ck && !DETAIL_CACHE[ck]) {
+              DETAIL_CACHE[ck] = JSON.parse(JSON.stringify(row));
+              if (row.id != null && !DETAIL_CACHE[row.id]) DETAIL_CACHE[row.id] = DETAIL_CACHE[ck];
             }
           } catch (e) {
             console.warn('[XHR-CACHE] parse failed:', e.message);
@@ -1518,7 +1335,6 @@ javascript:(async()=>{
           <button class="swp-tab" data-tab="history">History</button>
           <button class="swp-tab" data-tab="settings">${svgIcon('sliders', 11)} Settings</button>
         </div>
-
         <div class="swp-tabpane swp-active" data-pane="swap">
           <div class="swp-global-lock" data-lock-notice="swap" role="status" hidden></div>
           <div class="swp-page swp-current" id="__swpPageList">
@@ -1694,6 +1510,7 @@ javascript:(async()=>{
         </div>
 
         <div class="swp-tabpane" data-pane="history">
+          <div class="swp-global-lock" data-lock-notice="history" role="status" hidden></div>
           <div class="swp-toolbar" style="flex-shrink:0">
             <input class="swp-input" id="__swpPdfHistorySearch" placeholder="Search history" />
             <button class="swp-btn" id="__swpPdfHistoryRefresh">${svgIcon('refresh', 13)} Refresh</button>
@@ -1701,7 +1518,7 @@ javascript:(async()=>{
           <div class="swp-hint">Saved to your Firebase account</div>
           <div class="swp-status" id="__swpPdfHistoryStatus" role="status"></div>
           <div class="swp-api-list" id="__swpPdfHistoryList">
-            <div class="swp-empty">Loading PDF history…</div>
+            <div class="swp-empty">No PDF data saved yet</div>
           </div>
         </div>
 
@@ -1887,8 +1704,18 @@ javascript:(async()=>{
   /* ═══════════════════════════════════════════════════════
      10. SHOW / HIDE + UNIFIED TOGGLE
      ═══════════════════════════════════════════════════════ */
-  const hidePanel   = () => panel.classList.add('swp-hidden');
-  const togglePanel = () => panel.classList.toggle('swp-hidden');
+  const hidePanel = () => {
+    panel.classList.add('swp-hidden');
+    recordSwapActivity('panel_hidden');
+  };
+  const togglePanel = () => {
+    panel.classList.toggle('swp-hidden');
+    if (panel.classList.contains('swp-hidden')) {
+      recordSwapActivity('panel_hidden');
+    } else {
+      recordSwapActivity('panel_shown');
+    }
+  };
 
   $('__swpClose').onclick = (e) => { e.stopPropagation(); hidePanel(); };
 
@@ -1985,6 +1812,7 @@ javascript:(async()=>{
       const pane = panel.querySelector(`.swp-tabpane[data-pane="${tab.dataset.tab}"]`);
       if (pane) pane.classList.add('swp-active');
       if (tab.dataset.tab === 'history') renderPdfHistory();
+      recordSwapActivity(`opened_tab_${tab.dataset.tab}`);
     };
   });
 
@@ -1994,6 +1822,7 @@ javascript:(async()=>{
   const showPage = (page) => {
     $('__swpPageList').classList.toggle('swp-current', page === 'list');
     $('__swpPageEdit').classList.toggle('swp-current', page === 'edit');
+    recordSwapActivity(`opened_swap_${page}`);
   };
   $('__swpBack').onclick = () => showPage('list');
 
@@ -2718,20 +2547,183 @@ javascript:(async()=>{
     el.className = 'swp-status' + (kind ? ' swp-' + kind : '');
   };
 
+  const getPdfHistoryRef = async () => {
+    if (isPageLocked('history')) throw new Error('PDF history is locked by administrator');
+    const user = auth.currentUser;
+    if (!user?.uid) throw new Error('Sign in to save PDF history to Firebase');
+    if (typeof firebase.database !== 'function') {
+      await loadScript(firebaseScriptUrl('firebase-database'));
+    }
+    if (typeof firebaseApp.database !== 'function') {
+      throw new Error('Firebase Realtime Database did not initialize');
+    }
+    if (auth.currentUser?.uid !== user.uid) {
+      throw new Error('Firebase account changed before PDF history access');
+    }
+    return firebaseApp.database().ref(`users/${user.uid}/pdfHistory`);
+  };
+
+  const syncPdfHistoryAdminIndex = async historyRef => {
+    if (isPageLocked('history')) throw new Error('PDF history is locked by administrator');
+    const user = auth.currentUser;
+    if (!user?.uid) throw new Error('Sign in to sync PDF history');
+    const historySnapshot = await historyRef.once('value');
+    const history = historySnapshot.val() || {};
+    const indexRef = firebaseApp.database().ref(`controls/pdfHistoryIndex/${user.uid}`);
+    const indexSnapshot = await indexRef.once('value');
+    const indexed = indexSnapshot.val() || {};
+    const updates = {};
+    Object.entries(history).forEach(([key, record]) => {
+      if (indexed[key] == null) {
+        updates[`controls/pdfHistoryIndex/${user.uid}/${key}`] = {
+          passCode: record?.passCode || 'PDF data',
+          side: record?.side || 'unknown',
+          savedAt: record?.savedAt || 0,
+          method: record?.method || 'PDF'
+        };
+      }
+    });
+    if (Object.keys(updates).length) await firebaseApp.database().ref().update(updates);
+  };
+
+  const clonePdfHistoryValue = value => {
+    const ancestors = [];
+    const serialized = JSON.stringify(value, function (key, item) {
+      if (typeof item === 'function' || typeof item === 'undefined') return undefined;
+      if (typeof item === 'bigint') return String(item);
+      if (item && typeof item === 'object') {
+        while (ancestors.length && ancestors[ancestors.length - 1] !== this) ancestors.pop();
+        if (ancestors.includes(item)) return undefined;
+        ancestors.push(item);
+      }
+      return item;
+    });
+    if (serialized === undefined) throw new Error('PDF data could not be serialized');
+    return JSON.parse(serialized);
+  };
+  const getPdfHistorySignature = (side, data) => {
+    const serialized = JSON.stringify([side, data]);
+    let hash = 2166136261;
+    for (let index = 0; index < serialized.length; index++) {
+      hash = Math.imul(hash ^ serialized.charCodeAt(index), 16777619);
+    }
+    return `${side}:${(hash >>> 0).toString(36)}:${serialized.length}`;
+  };
+  const collectPdfPassRows = (value, rows = [], seen = new WeakSet(), depth = 0) => {
+    if (!value || typeof value !== 'object' || depth > 8 || seen.has(value)) return rows;
+    seen.add(value);
+    if (Array.isArray(value)) {
+      value.forEach(item => collectPdfPassRows(item, rows, seen, depth + 1));
+      return rows;
+    }
+    const looksLikePass = (
+      'vehicle_number' in value || 'dispatch_id' in value || 'pass_code' in value ||
+      'transit_id' in value || 'transit_number' in value || 'epermit_number' in value
+    );
+    if (looksLikePass) {
+      rows.push(value);
+      return rows;
+    }
+    Object.keys(value).forEach(key => collectPdfPassRows(value[key], rows, seen, depth + 1));
+    return rows;
+  };
+  const reportPdfHistoryError = error => {
+    console.error('[swap] PDF history save failed:', error);
+    setPdfHistoryStatus(`PDF history save failed: ${error?.message || error}`, 'err');
+  };
+
+  const savePdfHistory = async (args, methodName) => {
+    if (isPageLocked('history')) {
+      setPdfHistoryStatus('PDF history is locked by administrator; this entry was not saved.', 'err');
+      return;
+    }
+    const rows = collectPdfPassRows(args);
+    if (!rows.length && SWAPS.targetId != null) {
+      const selectedRow = listRows.find(row => String(row.id) === String(SWAPS.targetId));
+      if (selectedRow) rows.push(selectedRow);
+    }
+    const payloads = rows.length ? rows : [args];
+    const pdfData = clonePdfHistoryValue(args);
+    const historyRef = await getPdfHistoryRef();
+    const user = auth.currentUser;
+    if (!user?.uid) throw new Error('Sign in to save PDF history to Firebase');
+    let savedCount = 0;
+    let duplicateCount = 0;
+    let indexSyncError = null;
+
+    for (const payload of payloads) {
+      if (isPageLocked('history')) throw new Error('PDF history was locked before the entry could be saved');
+      const data = clonePdfHistoryValue(payload);
+      const side = currentSide === 'stone' || currentSide === 'transit'
+        ? currentSide
+        : (data?.transit_id || data?.transit_number || data?.transit_no || data?.pass_code ? 'transit' : 'stone');
+      const signature = getPdfHistorySignature(side, data);
+      if (recentPdfHistoryWrites.has(signature)) {
+        duplicateCount++;
+        continue;
+      }
+      const passCode = data?.pass_code || data?.transit_no || data?.dispatch_id || data?.sp_no || data?.id;
+      const record = {
+        savedAt: Date.now(),
+        side,
+        passCode: passCode == null ? 'PDF data' : String(passCode),
+        method: String(methodName),
+        isPass: rows.length > 0,
+        data,
+        pdfData
+      };
+      const key = historyRef.push().key;
+      if (!key) throw new Error('Could not create a PDF history key');
+      const historyWrite = historyRef.child(key).set(record);
+      recentPdfHistoryWrites.set(signature, historyWrite);
+      try {
+        await historyWrite;
+        savedCount++;
+      } catch (error) {
+        if (recentPdfHistoryWrites.get(signature) === historyWrite) recentPdfHistoryWrites.delete(signature);
+        throw error;
+      }
+
+      try {
+        await firebaseApp.database().ref(`controls/pdfHistoryIndex/${user.uid}/${key}`).set({
+          passCode: record.passCode,
+          side: record.side,
+          savedAt: record.savedAt,
+          method: record.method
+        });
+      } catch (error) {
+        indexSyncError = error;
+        console.error('[swap] PDF history saved, but admin index update failed:', error);
+      }
+      setTimeout(() => {
+        if (recentPdfHistoryWrites.get(signature) === historyWrite) recentPdfHistoryWrites.delete(signature);
+      }, 2000);
+    }
+
+    const rendered = await renderPdfHistory();
+    if (indexSyncError) {
+      setPdfHistoryStatus(
+        `Saved ${savedCount} PDF history entr${savedCount === 1 ? 'y' : 'ies'}, but admin index sync failed: ${indexSyncError.message}. Check Firebase rules.`,
+        'err'
+      );
+    } else if (rendered && savedCount) {
+      setPdfHistoryStatus(`Saved ${savedCount} PDF history entr${savedCount === 1 ? 'y' : 'ies'} to Firebase.`, 'ok');
+    } else if (rendered && duplicateCount) {
+      setPdfHistoryStatus(`Skipped ${duplicateCount} duplicate PDF history entr${duplicateCount === 1 ? 'y' : 'ies'}.`, 'ok');
+    }
+  };
+
   let pdfHistoryEntries = [];
   const renderPdfHistoryEntries = () => {
     const listEl = $('__swpPdfHistoryList');
     if (!listEl) return;
     const query = $('__swpPdfHistorySearch').value.trim().toLowerCase();
-    const shown = pdfHistoryEntries.filter(entry => {
-      const searchable = [
-        entry.passCode,
-        entry.side,
-        entry.method,
-        new Date(entry.savedAt).toLocaleString()
-      ].join(' ').toLowerCase();
-      return !query || searchable.includes(query);
-    });
+    const shown = pdfHistoryEntries.filter(entry => [
+      entry.passCode,
+      entry.side,
+      entry.method,
+      new Date(entry.savedAt).toLocaleString()
+    ].join(' ').toLowerCase().includes(query));
     if (!shown.length) {
       listEl.innerHTML = `<div class="swp-empty">${pdfHistoryEntries.length ? 'No history matches your search' : 'No PDF data saved yet'}</div>`;
       return;
@@ -2753,14 +2745,28 @@ javascript:(async()=>{
 
   async function renderPdfHistory() {
     const listEl = $('__swpPdfHistoryList');
-    if (!listEl) return;
+    if (!listEl) return false;
+    if (isPageLocked('history')) {
+      listEl.innerHTML = '<div class="swp-empty">PDF history is locked by administrator</div>';
+      return false;
+    }
     try {
-      const snapshot = await (await getPdfHistoryRef()).once('value');
+      const historyRef = await getPdfHistoryRef();
+      const snapshot = await historyRef.once('value');
       pdfHistoryEntries = Object.entries(snapshot.val() || {})
         .filter(([, entry]) => entry && typeof entry === 'object')
         .map(([id, entry]) => ({ id, ...entry }));
       pdfHistoryEntries.sort((a, b) => Number(b.savedAt) - Number(a.savedAt));
       renderPdfHistoryEntries();
+      try {
+        await syncPdfHistoryAdminIndex(historyRef);
+      } catch (error) {
+        console.error('[swap] Could not sync history to admin index:', error);
+        setPdfHistoryStatus(
+          `Loaded your history, but admin index sync failed: ${error?.message || error}. Check Firebase rules.`,
+          'err'
+        );
+      }
       return true;
     } catch (error) {
       pdfHistoryEntries = [];
@@ -2772,8 +2778,8 @@ javascript:(async()=>{
 
   async function loadPdfHistoryEntry(id) {
     try {
-      if (isPageLocked('swap')) {
-        setPdfHistoryStatus('Swap page is locked by administrator', 'err');
+      if (isPageLocked('history') || isPageLocked('swap')) {
+        setPdfHistoryStatus('History or Swap page is locked by administrator', 'err');
         return;
       }
       const snapshot = await (await getPdfHistoryRef()).child(String(id)).once('value');
@@ -2782,18 +2788,28 @@ javascript:(async()=>{
         throw new Error('This PDF history entry has no loadable pass record');
       }
 
+      const restored = clonePdfHistoryValue(entry.data);
       currentSide = entry.side === 'transit' ? 'transit' : 'stone';
       lockedSide = currentSide;
-      listRows = [entry.data];
+      listRows = [restored];
       renderSideBadge(currentSide);
       updateButtonLocks();
-      const cacheKey = entry.data.dispatch_id || entry.data.pass_code ||
-        entry.data.transit_no || entry.data.id;
-      DETAIL_CACHE[detailCacheKey(currentSide, cacheKey)] = entry.data;
-      DETAIL_CACHE[detailCacheKey(currentSide, entry.data.id)] = entry.data;
+      const cacheKey = restored.dispatch_id || restored.pass_code || restored.transit_no || restored.id;
+      DETAIL_CACHE[cacheKey] = restored;
+      DETAIL_CACHE[restored.id] = restored;
+      EDITED_PDF_ROWS.set(String(restored.id), restored);
       const swapTab = panel.querySelector('.swp-tab[data-tab="swap"]');
       if (swapTab) swapTab.click();
-      selectRow(entry.data, true);
+      const dispatchAuto = autoDispatchNumberEnabled;
+      const transitAuto = autoTransitNumberEnabled;
+      autoDispatchNumberEnabled = false;
+      autoTransitNumberEnabled = false;
+      try {
+        selectRow(restored);
+      } finally {
+        autoDispatchNumberEnabled = dispatchAuto;
+        autoTransitNumberEnabled = transitAuto;
+      }
       setStatus(`Loaded saved ${currentSide} PDF data — adjust options and Apply to reuse`, 'ok');
       setPdfHistoryStatus('History loaded into the editor.', 'ok');
     } catch (error) {
@@ -2802,9 +2818,19 @@ javascript:(async()=>{
   }
 
   async function deletePdfHistoryEntry(id, passCode) {
+    if (isPageLocked('history')) {
+      setPdfHistoryStatus('PDF history is locked by administrator', 'err');
+      return;
+    }
     if (!window.confirm(`Delete PDF history for ${passCode}?`)) return;
     try {
-      await (await getPdfHistoryRef()).child(String(id)).remove();
+      const historyRef = await getPdfHistoryRef();
+      const user = auth.currentUser;
+      if (!user?.uid) throw new Error('Sign in before deleting PDF history');
+      await firebaseApp.database().ref().update({
+        [`users/${user.uid}/pdfHistory/${String(id)}`]: null,
+        [`controls/pdfHistoryIndex/${user.uid}/${String(id)}`]: null
+      });
       pdfHistoryEntries = pdfHistoryEntries.filter(entry => entry.id !== String(id));
       renderPdfHistoryEntries();
       setPdfHistoryStatus('PDF history entry deleted from Firebase.', 'ok');
@@ -2822,9 +2848,7 @@ javascript:(async()=>{
       return;
     }
     const deleteButton = event.target.closest('.swp-history-delete');
-    if (deleteButton) {
-      deletePdfHistoryEntry(deleteButton.dataset.historyId, deleteButton.dataset.historyCode);
-    }
+    if (deleteButton) deletePdfHistoryEntry(deleteButton.dataset.historyId, deleteButton.dataset.historyCode);
   });
 
   /* ═══════════════════════════════════════════════════════
@@ -2833,6 +2857,132 @@ javascript:(async()=>{
   let listRows = [];
   let currentSide = null;
   let lockedSide = null;
+  let swapActivityRef = null;
+  let swapActivityUid = null;
+  let swapActivityVisibilityListener = null;
+
+  const getSwapActivityLocation = () => {
+    const activeTab = panel.querySelector('.swp-tab[data-tab].swp-active');
+    const tab = activeTab?.dataset.tab || 'swap';
+    const activePage = panel.querySelector('.swp-page.swp-current');
+    const page = tab === 'swap'
+      ? `swap/${activePage?.id === '__swpPageEdit' ? 'edit' : 'list'}`
+      : tab;
+    return {
+      currentTab: tab,
+      currentPage: page,
+      currentSide: currentSide || null,
+      visible: document.visibilityState === 'visible',
+      panelVisible: !panel.classList.contains('swp-hidden')
+    };
+  };
+
+  const recordSwapActivity = action => {
+    if (!swapActivityRef || !auth.currentUser || auth.currentUser.uid !== swapActivityUid) {
+      return Promise.resolve();
+    }
+    const at = Date.now();
+    const location = getSwapActivityLocation();
+    const event = { at, action, ...location };
+    const updates = {
+      online: true,
+      ...location,
+      lastAction: action,
+      lastActivityAt: at
+    };
+    const ref = swapActivityRef;
+    const statusWrite = ref.update(updates).catch(error => {
+      console.warn('[swap] Could not update Firebase activity status:', error?.message || error);
+    });
+    const eventWrite = new Promise(resolve => {
+      try {
+        ref.child('recentActions').transaction(current => {
+          const recent = Array.isArray(current) ? current : [];
+          return [...recent.slice(-19), event];
+        }, (error, committed) => {
+          if (error || !committed) {
+            console.warn('[swap] Could not save Firebase activity event:', error?.message || 'transaction not committed');
+          }
+          resolve();
+        }, false);
+      } catch (error) {
+        console.warn('[swap] Could not save Firebase activity event:', error?.message || error);
+        resolve();
+      }
+    });
+    return Promise.all([statusWrite, eventWrite]).then(() => undefined);
+  };
+
+  const stopSwapActivitySync = () => {
+    if (swapActivityVisibilityListener) {
+      document.removeEventListener('visibilitychange', swapActivityVisibilityListener);
+    }
+    swapActivityVisibilityListener = null;
+    swapActivityRef = null;
+    swapActivityUid = null;
+  };
+
+  const startSwapActivitySync = (user, database) => {
+    stopSwapActivitySync();
+    if (!user || auth.currentUser?.uid !== user.uid) return;
+    swapActivityUid = user.uid;
+    swapActivityRef = database.ref(`controls/swapActivity/${user.uid}`);
+    const ref = swapActivityRef;
+    try {
+      ref.onDisconnect().update({
+        online: false,
+        visible: false,
+        panelVisible: false,
+        lastSeenAt: firebase.database.ServerValue.TIMESTAMP
+      }).catch(error =>
+        console.warn('[swap] Could not register activity disconnect status:', error?.message || error)
+      );
+    } catch (error) {
+      console.warn('[swap] Could not register activity disconnect status:', error?.message || error);
+    }
+    swapActivityVisibilityListener = () => recordSwapActivity('visibility_changed');
+    document.addEventListener('visibilitychange', swapActivityVisibilityListener);
+    recordSwapActivity('session_started');
+  };
+
+  const endSwapActivitySession = async () => {
+    if (!swapActivityRef || auth.currentUser?.uid !== swapActivityUid) return;
+    const ref = swapActivityRef;
+    const uid = swapActivityUid;
+    recordSwapActivity('signed_out');
+    let timeoutId;
+    const saved = await Promise.race([
+      ref.update({
+        online: false,
+        visible: false,
+        panelVisible: false,
+        lastActivityAt: Date.now()
+      }).then(() => true).catch(error => {
+        console.warn(`[swap] Could not mark activity offline for ${uid}:`, error?.message || error);
+        return false;
+      }),
+      new Promise(resolve => {
+        timeoutId = setTimeout(() => resolve(false), 1000);
+      })
+    ]);
+    clearTimeout(timeoutId);
+    if (saved) {
+      ref.onDisconnect().cancel().catch(error =>
+        console.warn(`[swap] Could not cancel activity disconnect status for ${uid}:`, error?.message || error)
+      );
+    }
+  };
+
+  panel.addEventListener('click', event => {
+    const button = event.target.closest('button');
+    if (!button || !button.id || button.classList.contains('swp-tab') ||
+        button.id === '__swpSignout' || button.id === '__swpLoadStone' ||
+        button.id === '__swpLoadTransit') return;
+    const name = button.id.replace(/^__swp/, '')
+      .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+      .toLowerCase();
+    setTimeout(() => recordSwapActivity(`clicked_${name || 'button'}`), 0);
+  }, true);
 
   const getRowId       = r => r.id;
   const getRowPassCode = r => r.pass_code || r.transit_no || r.dispatch_id || r.sp_no || String(r.id);
@@ -2851,7 +3001,7 @@ javascript:(async()=>{
     text.textContent = message;
     el.appendChild(text);
   };
-  let remoteMenuLocks = { swap: false, mimas: false };
+  let remoteMenuLocks = { swap: false, mimas: false, history: false };
   let menuLockReady = false;
   let menuLockMessage = 'Checking online page-lock status…';
   let menuLockRef = null;
@@ -3280,10 +3430,10 @@ javascript:(async()=>{
     unlockBtn.style.display = lockedSide ? 'inline-flex' : 'none';
   };
 
-  const PAGE_LABELS = { swap: 'Swap', mimas: 'LOGIN' };
+  const PAGE_LABELS = { swap: 'Swap', mimas: 'LOGIN', history: 'History' };
 
   const updatePageLocks = () => {
-    ['swap', 'mimas'].forEach(page => {
+    ['swap', 'mimas', 'history'].forEach(page => {
       const pane = panel.querySelector(`.swp-tabpane[data-pane="${page}"]`);
       const tab = panel.querySelector(`.swp-tab[data-tab="${page}"]`);
       const notice = pane?.querySelector('[data-lock-notice]');
@@ -3330,7 +3480,8 @@ javascript:(async()=>{
   const applyRemoteMenuLocks = (value) => {
     remoteMenuLocks = {
       swap: value?.swap === true,
-      mimas: value?.mimas === true
+      mimas: value?.mimas === true,
+      history: value?.history === true
     };
     menuLockReady = true;
     menuLockMessage = '';
@@ -3349,8 +3500,9 @@ javascript:(async()=>{
     stopMenuLockSync();
     stopAppearanceSync();
     stopPermitNumbersSync();
+    stopSwapActivitySync();
     fillAndApplyAppearance(APPEARANCE_DEFAULTS);
-    remoteMenuLocks = { swap: false, mimas: false };
+    remoteMenuLocks = { swap: false, mimas: false, history: false };
     menuLockReady = false;
     menuLockMessage = 'Checking online page-lock status…';
     updateButtonLocks();
@@ -3372,6 +3524,7 @@ javascript:(async()=>{
       }
       if (auth.currentUser?.uid !== user.uid) return;
       const database = firebaseApp.database();
+      startSwapActivitySync(user, database);
       const forceWebSockets = database.INTERNAL?.forceWebSockets;
       if (typeof forceWebSockets === 'function') {
         database.INTERNAL.forceWebSockets();
@@ -3381,7 +3534,17 @@ javascript:(async()=>{
       startAppearanceSync(user);
       startPermitNumbersSync(user);
       menuLockRef = database.ref('controls/menuLocks');
-      menuLockListener = snapshot => applyRemoteMenuLocks(snapshot.val() || {});
+      menuLockListener = snapshot => {
+        applyRemoteMenuLocks(snapshot.val() || {});
+        if (!isPageLocked('history')) {
+          getPdfHistoryRef()
+            .then(syncPdfHistoryAdminIndex)
+            .catch(error => {
+              console.error('[swap] PDF history index sync failed:', error);
+              setPdfHistoryStatus(`Could not sync history index: ${error?.message || error}`, 'err');
+            });
+        }
+      };
       menuLockRef.on('value', menuLockListener, error => {
         menuLockReady = false;
         menuLockMessage = 'Online lock service is unavailable; page access is disabled.';
@@ -3392,6 +3555,7 @@ javascript:(async()=>{
         stopMenuLockSync();
         stopAppearanceSync();
         stopPermitNumbersSync();
+        stopSwapActivitySync();
       };
     } catch (e) {
       menuLockReady = false;
@@ -3430,36 +3594,22 @@ javascript:(async()=>{
     });
   };
 
-  const selectRow = (r, historyRestore = false) => {
+  const selectRow = (r) => {
     if (!r) return;
     if (isPageLocked('swap')) {
       setStatusList('Swap page is locked by administrator', 'err');
       return;
     }
-    const rowId = getRowId(r);
-    const targetChanged = String(SWAPS.targetId) !== String(rowId) ||
-      SWAPS.targetSide !== currentSide;
-    if (targetChanged || historyRestore) resetActiveSwapMaps();
-    SWAPS.targetId = rowId;
+    SWAPS.targetId = getRowId(r);
     SWAPS.targetPassCode = r.pass_code || r.transit_no || r.dispatch_id || null;
-    SWAPS.targetSide = currentSide;
-    if (historyRestore) {
-      const restored = Object.assign({}, r);
-      if (Array.isArray(r.vehicles)) {
-        restored.vehicles = r.vehicles.map(vehicle =>
-          vehicle && typeof vehicle === 'object' ? { ...vehicle } : vehicle
-        );
-      }
-      EDITED_PDF_ROWS.set(getPdfEditKey(currentSide, rowId), restored);
-    }
+    recordSwapActivity('selected_row');
 
     $('__swpSel').textContent = getRowPassCode(r);
 
     const isTransit = currentSide === 'transit';
 
     const cacheKey = r.dispatch_id || r.pass_code || r.transit_no || r.id;
-    const cached = DETAIL_CACHE[detailCacheKey(currentSide, cacheKey)] ||
-      DETAIL_CACHE[detailCacheKey(currentSide, r.id)];
+    const cached = DETAIL_CACHE[cacheKey] || DETAIL_CACHE[r.id];
     const src = cached || r;
     const autoNumberWarnings = [];
     const setPassNumberInput = (id, value, enabled, side, label) => {
@@ -3501,11 +3651,11 @@ javascript:(async()=>{
     /* stone: dispatch_id is a string like DISP… — use it as the dispatch number */
     setPassNumberInput(
       '__swpTn', src.transit_no || src.pass_code,
-      !historyRestore && isTransit && autoTransitNumberEnabled, 'transit', 'Transit'
+      isTransit && autoTransitNumberEnabled, 'transit', 'Transit'
     );
     setPassNumberInput(
       '__swpDisp', readDispatchNo(src),
-      !historyRestore && !isTransit && autoDispatchNumberEnabled, 'stone', 'Dispatch'
+      !isTransit && autoDispatchNumberEnabled, 'stone', 'Dispatch'
     );
 
     $('__swpDist').value  = editState.originalDistance;
@@ -3574,13 +3724,8 @@ javascript:(async()=>{
                 return;
               }
               const ck = d.dispatch_id || d.pass_code || d.transit_no || d.id;
-              const detailsCacheKey = detailCacheKey(currentSide, ck);
-              if (ck && !DETAIL_CACHE[detailsCacheKey]) {
-                DETAIL_CACHE[detailsCacheKey] = JSON.parse(JSON.stringify(d));
-              }
-              if (d.id != null && !DETAIL_CACHE[detailCacheKey(currentSide, d.id)]) {
-                DETAIL_CACHE[detailCacheKey(currentSide, d.id)] = DETAIL_CACHE[detailsCacheKey];
-              }
+              if (ck && !DETAIL_CACHE[ck]) DETAIL_CACHE[ck] = JSON.parse(JSON.stringify(d));
+              if (d.id != null && !DETAIL_CACHE[d.id]) DETAIL_CACHE[d.id] = DETAIL_CACHE[ck];
 
               editState.cached = d;
               editState.originalDistance = String(d.travel_distance ?? '');
@@ -3725,14 +3870,9 @@ javascript:(async()=>{
       return;
     }
 
-    if (currentSide !== side) {
-      resetActiveSwapMaps();
-      SWAPS.targetId = null;
-      SWAPS.targetPassCode = null;
-      SWAPS.targetSide = null;
-    }
     currentSide = side;
     renderSideBadge(side);
+    recordSwapActivity(`loading_${side}_list`);
     setStatusList(`loading ${side}…`, '');
     const t0 = performance.now();
 
@@ -3793,11 +3933,13 @@ javascript:(async()=>{
       }
     } catch (e) {
       const msg = errReason || e?.message || String(e);
+      recordSwapActivity(`load_${side}_list_failed`);
       setStatusList(`${side} load failed: ${msg}`, 'err');
       return;
     }
 
     listRows = rows;
+    recordSwapActivity(`loaded_${side}_list`);
     const ms = Math.round(performance.now() - t0);
     renderList($('__swpSearch').value);
 
@@ -3945,8 +4087,7 @@ javascript:(async()=>{
     if (!r) { setStatus('select a row first', 'err'); return; }
     const isTransit = currentSide === 'transit';
     const cacheKey = r.dispatch_id || r.pass_code || r.transit_no || r.id;
-    const cached = DETAIL_CACHE[detailCacheKey(currentSide, cacheKey)] ||
-      DETAIL_CACHE[detailCacheKey(currentSide, r.id)];
+    const cached = DETAIL_CACHE[cacheKey] || DETAIL_CACHE[r.id];
     const sp    = $('__swpSp').value.trim();
     const veh   = $('__swpVeh').value.trim();
     const vtype = $('__swpVType').value.trim();
@@ -4204,12 +4345,8 @@ javascript:(async()=>{
     }
 
     const pdfCacheKey = r.dispatch_id || r.pass_code || r.transit_no || r.id;
-    const pdfCached = DETAIL_CACHE[detailCacheKey(currentSide, pdfCacheKey)] ||
-      DETAIL_CACHE[detailCacheKey(currentSide, r.id)] || cached;
-    EDITED_PDF_ROWS.set(
-      getPdfEditKey(SWAPS.targetSide, SWAPS.targetId),
-      Object.assign({}, pdfCached || {}, r)
-    );
+    const pdfCached = DETAIL_CACHE[pdfCacheKey] || DETAIL_CACHE[r.id] || cached;
+    EDITED_PDF_ROWS.set(String(SWAPS.targetId), Object.assign({}, pdfCached || {}, r));
     const pdfRefresh = changes.length
       ? refreshSelectedPdfRow(r.id).then(
         () => true,
@@ -4248,8 +4385,6 @@ javascript:(async()=>{
   $('__swpClear').onclick = () => {
     SWAPS.targetId = null;
     SWAPS.targetPassCode = null;
-    SWAPS.targetSide = null;
-    resetActiveSwapMaps();
     teardownLiveForm();
     editState.rowRef = null;
     editState.cached = null;
@@ -4398,7 +4533,12 @@ javascript:(async()=>{
       mlog('LOGIN page is locked or online lock status is unavailable');
       return;
     }
-    try { await auth.signOut(); } catch (e) { mlog('SIGNOUT ERR', e.message); }
+    try {
+      await endSwapActivitySession();
+      await auth.signOut();
+    } catch (e) {
+      mlog('SIGNOUT ERR', e.message);
+    }
   };
 
   $('__swpMPass').addEventListener('keydown', e => {
