@@ -200,15 +200,6 @@
     .activity-record-grid strong { color: #dce5ef; font-weight: 650; }
     .activity-events { grid-column: 1 / -1; display: grid; gap: 5px; padding-top: 8px; border-top: 1px solid var(--border); }
     .activity-events div { color: var(--muted); font-size: 9px; overflow-wrap: anywhere; }
-    .screen-share-section { margin-top: 18px; padding-top: 15px; border-top: 1px solid var(--border); }
-    .screen-share-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 10px; }
-    .screen-share-heading strong { color: #e6edf6; font-size: 11px; }
-    .screen-share-heading small { color: var(--muted); font-size: 9px; }
-    .screen-share-users { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
-    .screen-share-user { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 9px; color: #dce5ef; font-size: 10px; }
-    .screen-share-viewer { min-height: 80px; display: grid; place-items: center; padding: 10px; border: 1px dashed var(--border); border-radius: 10px; background: rgba(4, 12, 21, .5); color: var(--muted); font-size: 10px; }
-    .screen-share-viewer img { display: block; width: 100%; max-height: 70vh; object-fit: contain; border-radius: 6px; background: #03070c; }
-    .screen-share-viewer figcaption { margin-top: 7px; color: var(--muted); font-size: 9px; text-align: center; }
     .activity-online { color: var(--mint) !important; }
     .activity-offline { color: var(--subtle) !important; }
     #activityManagerStatus { min-height: 18px; margin-bottom: 10px; color: var(--muted); font-size: 10px; }
@@ -501,15 +492,6 @@
           <div id="activityRecords" class="history-records">
             <div class="history-empty">Sign in as the configured administrator to view activity.</div>
           </div>
-          <div class="screen-share-section">
-            <div class="screen-share-heading">
-              <strong>Live screen</strong>
-              <small>Sharing starts only after the user approves it in their browser.</small>
-            </div>
-            <div id="screenShareStatus" role="status" aria-live="polite">No screen shares connected.</div>
-            <div id="screenShareUsers" class="screen-share-users"></div>
-            <div id="screenShareViewer" class="screen-share-viewer">Connect to a sharing user to view their screen.</div>
-          </div>
         </section>
 
         <div class="details-grid">
@@ -527,7 +509,7 @@
 
           <details class="rules-card">
             <summary><span>Realtime Database security rules</span><span>Configuration reference</span></summary>
-            <p>Merge these rules into your existing <code>rules</code> object. The index lets the admin list history, and each user can write only their own activity and screen-share data. Only the admin can read activity and screen frames. Screen capture requires the user's browser approval; the selected screen is downscaled and sent at about one frame per second until stopped. Preserve unrelated rules and remove broader parent grants that bypass these restrictions.</p>
+            <p>Merge these rules into your existing <code>rules</code> object. The index lets the admin list history, and each user can write only their own activity status while the admin can read activity. Preserve unrelated rules and remove broader parent grants that bypass these restrictions.</p>
             <pre>{
   "rules": {
     "controls": {
@@ -543,18 +525,6 @@
         }
       },
       "swapActivity": {
-        ".read": "auth != null &amp;&amp; auth.uid === 'Vc0dm9rWDgf8GRAomsuamPJAKc72'",
-        "$uid": {
-          ".write": "auth != null &amp;&amp; auth.uid === $uid"
-        }
-      },
-      "swapScreenStatus": {
-        ".read": "auth != null &amp;&amp; auth.uid === 'Vc0dm9rWDgf8GRAomsuamPJAKc72'",
-        "$uid": {
-          ".write": "auth != null &amp;&amp; auth.uid === $uid"
-        }
-      },
-      "swapScreenFrames": {
         ".read": "auth != null &amp;&amp; auth.uid === 'Vc0dm9rWDgf8GRAomsuamPJAKc72'",
         "$uid": {
           ".write": "auth != null &amp;&amp; auth.uid === $uid"
@@ -625,18 +595,13 @@
     let adminHistoryIndexRef = null;
     let adminHistoryIndexListener = null;
     const adminHistoryUserListeners = new Map();
+    const adminHistoryReadErrors = new Map();
+    let adminHistoryIndexError = null;
+    let adminHistoryIndexWriteError = null;
     let activityRef = null;
     let activityListener = null;
     let activityLoadId = 0;
     let activityEntries = [];
-    let screenShareStatusRef = null;
-    let screenShareStatusListeners = null;
-    let screenShareLoadId = 0;
-    let screenShareEntries = new Map();
-    let selectedScreenUid = null;
-    let screenFrameRef = null;
-    let screenFrameListener = null;
-    let selectedScreenFrame = null;
     const setHistoryManagerStatus = (message, kind = '') => {
       $('historyManagerStatus').textContent = message;
       $('historyManagerStatus').className = kind;
@@ -735,13 +700,71 @@
       adminHistoryUserListeners.forEach(({ ref, listener }) => ref.off('value', listener));
       adminHistoryUserListeners.clear();
       adminHistoryIndex = {};
+      adminHistoryReadErrors.clear();
+      adminHistoryIndexError = null;
+      adminHistoryIndexWriteError = null;
+    };
+
+    const ensureAdminHistoryUserListener = (uid, requestId = adminHistoryLoadId) => {
+      if (!uid || adminHistoryUserListeners.has(uid)) return;
+      const ref = db.ref(`users/${uid}/pdfHistory`);
+      const entry = { ref, listener: null, records: {} };
+      entry.listener = userSnapshot => {
+        if (requestId !== adminHistoryLoadId || auth.currentUser?.uid !== ADMIN_UID ||
+            adminHistoryUserListeners.get(uid) !== entry) return;
+        entry.records = userSnapshot.val() || {};
+        adminHistoryReadErrors.delete(uid);
+
+        const indexedRecords = adminHistoryIndex[uid] || {};
+        const updates = {};
+        Object.entries(entry.records).forEach(([key, record]) => {
+          if (indexedRecords[key] == null) {
+            updates[`controls/pdfHistoryIndex/${uid}/${key}`] = {
+              passCode: record?.passCode || 'PDF data',
+              side: record?.side || 'unknown',
+              savedAt: record?.savedAt || 0,
+              method: record?.method || 'PDF'
+            };
+          }
+        });
+        if (Object.keys(updates).length) {
+          db.ref().update(updates).then(() => {
+            adminHistoryIndexWriteError = null;
+            renderLiveAdminHistory();
+          }).catch(error => {
+            adminHistoryIndexWriteError = error.message;
+            renderLiveAdminHistory();
+          });
+        }
+        renderLiveAdminHistory();
+      };
+      adminHistoryUserListeners.set(uid, entry);
+      ref.on('value', entry.listener, error => {
+        if (requestId !== adminHistoryLoadId ||
+            adminHistoryUserListeners.get(uid) !== entry) return;
+        adminHistoryReadErrors.set(uid, error.message);
+        renderLiveAdminHistory();
+      });
+    };
+
+    const syncActivityUsersToAdminHistory = () => {
+      if (!adminHistoryIndexRef || auth.currentUser?.uid !== ADMIN_UID) return;
+      const requestId = adminHistoryLoadId;
+      activityEntries.forEach(({ uid }) => ensureAdminHistoryUserListener(uid, requestId));
     };
 
     const renderLiveAdminHistory = () => {
-      adminHistoryEntries = Object.entries(adminHistoryIndex).flatMap(([uid, indexedRecords]) => {
+      const userIds = new Set([
+        ...Object.keys(adminHistoryIndex),
+        ...adminHistoryUserListeners.keys()
+      ]);
+      adminHistoryEntries = Array.from(userIds).flatMap(uid => {
+        const indexedRecords = adminHistoryIndex[uid] || {};
         const userRecords = adminHistoryUserListeners.get(uid)?.records || {};
-        return Object.entries(indexedRecords || {})
-          .map(([key, metadata]) => {
+        const keys = new Set([...Object.keys(indexedRecords), ...Object.keys(userRecords)]);
+        return Array.from(keys)
+          .map(key => {
+            const metadata = indexedRecords[key];
             const record = userRecords[key] ||
               (metadata?.data && typeof metadata.data === 'object' ? metadata : null);
             return record ? { uid, key, record } : null;
@@ -753,10 +776,30 @@
       );
       renderAdminHistory();
       const count = adminHistoryEntries.length;
-      setHistoryManagerStatus(
-        `Live Firebase sync · ${count} PDF history record${count === 1 ? '' : 's'}.`,
-        'success'
-      );
+      if (adminHistoryIndexError) {
+        setHistoryManagerStatus(`Could not read the PDF history index: ${adminHistoryIndexError}`, 'error');
+      } else if (adminHistoryIndexWriteError) {
+        setHistoryManagerStatus(
+          `Loaded ${count} records, but could not repair the admin index: ${adminHistoryIndexWriteError}. Check Firebase index write rules.`,
+          'error'
+        );
+      } else if (adminHistoryReadErrors.size) {
+        const users = Array.from(adminHistoryReadErrors.keys()).join(', ');
+        setHistoryManagerStatus(
+          `Index loaded (${count} records), but full history read failed for user(s) ${users}. Check Firebase users/$uid/pdfHistory read rules.`,
+          'error'
+        );
+      } else if (!count) {
+        setHistoryManagerStatus(
+          'Live Firebase sync · no indexed records found. Users must run the updated Swap.js to save/backfill history, and the Firebase index rules must be deployed.',
+          'success'
+        );
+      } else {
+        setHistoryManagerStatus(
+          `Live Firebase sync · ${count} PDF history record${count === 1 ? '' : 's'}.`,
+          'success'
+        );
+      }
     };
 
     const loadAdminHistory = () => {
@@ -768,42 +811,37 @@
       const requestId = adminHistoryLoadId;
       adminHistoryEntries = [];
       renderAdminHistory();
+      adminHistoryReadErrors.clear();
+      adminHistoryIndexError = null;
+      adminHistoryIndexWriteError = null;
       setHistoryManagerStatus('Connecting to live PDF history…');
       try {
         adminHistoryIndexRef = db.ref('controls/pdfHistoryIndex');
         adminHistoryIndexListener = snapshot => {
           if (requestId !== adminHistoryLoadId || auth.currentUser?.uid !== ADMIN_UID) return;
           adminHistoryIndex = snapshot.val() || {};
-          const userIds = new Set(Object.keys(adminHistoryIndex));
+          const userIds = new Set([
+            ...Object.keys(adminHistoryIndex),
+            ...activityEntries.map(entry => entry.uid)
+          ]);
           adminHistoryUserListeners.forEach(({ ref, listener }, uid) => {
             if (!userIds.has(uid)) {
               ref.off('value', listener);
               adminHistoryUserListeners.delete(uid);
+              adminHistoryReadErrors.delete(uid);
             }
           });
-          userIds.forEach(uid => {
-            if (adminHistoryUserListeners.has(uid)) return;
-            const ref = db.ref(`users/${uid}/pdfHistory`);
-            const listener = userSnapshot => {
-              if (requestId !== adminHistoryLoadId || auth.currentUser?.uid !== ADMIN_UID) return;
-              const entry = adminHistoryUserListeners.get(uid);
-              if (!entry || entry.listener !== listener) return;
-              entry.records = userSnapshot.val() || {};
-              renderLiveAdminHistory();
-            };
-            adminHistoryUserListeners.set(uid, { ref, listener, records: {} });
-            ref.on('value', listener, error => {
-              setHistoryManagerStatus(`Could not subscribe to history for ${uid}: ${error.message}`, 'error');
-            });
-          });
+          userIds.forEach(uid => ensureAdminHistoryUserListener(uid, requestId));
           renderLiveAdminHistory();
         };
         adminHistoryIndexRef.on('value', adminHistoryIndexListener, error => {
           if (requestId !== adminHistoryLoadId) return;
-          setHistoryManagerStatus(`Could not load live history. Check Firebase index rules: ${error.message}`, 'error');
+          adminHistoryIndexError = error.message;
+          renderLiveAdminHistory();
         });
       } catch (error) {
-        setHistoryManagerStatus(`Could not connect to live history: ${error.message}`, 'error');
+        adminHistoryIndexError = error.message;
+        renderLiveAdminHistory();
       }
     };
 
@@ -983,6 +1021,7 @@
               Number(b.record.online === true) - Number(a.record.online === true) ||
               Number(b.record.lastActivityAt || 0) - Number(a.record.lastActivityAt || 0)
             );
+          syncActivityUsersToAdminHistory();
           renderActivity();
           const online = activityEntries.filter(entry => entry.record.online === true).length;
           setActivityManagerStatus(
@@ -1001,176 +1040,6 @@
 
     $('activitySearch').addEventListener('input', renderActivity);
     $('activityRefresh').addEventListener('click', startActivitySync);
-
-    const setScreenShareStatus = (message, kind = '') => {
-      $('screenShareStatus').textContent = message;
-      $('screenShareStatus').className = kind;
-    };
-
-    const renderScreenShareViewer = () => {
-      const viewer = $('screenShareViewer');
-      viewer.replaceChildren();
-      if (!selectedScreenUid || !selectedScreenFrame?.imageBase64) {
-        viewer.textContent = selectedScreenUid
-          ? 'Waiting for the selected user’s first screen frame…'
-          : 'Connect to a sharing user to view their screen.';
-        return;
-      }
-      if (typeof selectedScreenFrame.imageBase64 !== 'string' ||
-          selectedScreenFrame.imageBase64.length > 4 * 1024 * 1024 ||
-          !/^[A-Za-z0-9+/]+={0,2}$/.test(selectedScreenFrame.imageBase64)) {
-        viewer.textContent = 'The selected user sent an invalid or oversized screen frame.';
-        return;
-      }
-
-      const figure = document.createElement('figure');
-      figure.style.margin = '0';
-      const image = document.createElement('img');
-      image.alt = `Live screen shared by user ${selectedScreenUid}`;
-      image.decoding = 'async';
-      image.src = `data:image/jpeg;base64,${selectedScreenFrame.imageBase64}`;
-      const caption = document.createElement('figcaption');
-      const capturedAt = Number(selectedScreenFrame.capturedAt);
-      caption.textContent = `User ${selectedScreenUid} · ${Number.isFinite(capturedAt) ? new Date(capturedAt).toLocaleTimeString() : 'Live'}`;
-      figure.append(image, caption);
-      viewer.appendChild(figure);
-    };
-
-    const renderScreenShareUsers = () => {
-      const list = $('screenShareUsers');
-      list.replaceChildren();
-      if (!screenShareEntries.size) {
-        const empty = document.createElement('span');
-        empty.className = 'history-empty';
-        empty.textContent = 'No users are currently sharing a screen.';
-        list.appendChild(empty);
-        setScreenShareStatus('No screen shares connected.');
-        return;
-      }
-
-      Array.from(screenShareEntries.entries())
-        .sort((a, b) => Number(b[1].startedAt || 0) - Number(a[1].startedAt || 0))
-        .forEach(([uid]) => {
-          const item = document.createElement('div');
-          item.className = 'screen-share-user';
-          const identity = document.createElement('span');
-          identity.textContent = `User ${uid}`;
-          const button = document.createElement('button');
-          button.type = 'button';
-          button.className = 'button button-secondary';
-          button.dataset.screenShareAction = selectedScreenUid === uid ? 'disconnect' : 'connect';
-          button.dataset.uid = uid;
-          button.textContent = selectedScreenUid === uid ? 'Disconnect view' : 'Connect';
-          item.append(identity, button);
-          list.appendChild(item);
-        });
-      setScreenShareStatus(
-        `${screenShareEntries.size} user${screenShareEntries.size === 1 ? '' : 's'} sharing.`
-      );
-    };
-
-    const detachSelectedScreenFrame = () => {
-      if (screenFrameRef && screenFrameListener) {
-        screenFrameRef.off('value', screenFrameListener);
-      }
-      screenFrameRef = null;
-      screenFrameListener = null;
-      selectedScreenFrame = null;
-    };
-
-    const connectToScreenShare = uid => {
-      if (auth.currentUser?.uid !== ADMIN_UID || !screenShareEntries.has(uid)) return;
-      detachSelectedScreenFrame();
-      selectedScreenUid = uid;
-      renderScreenShareUsers();
-      renderScreenShareViewer();
-      screenFrameRef = db.ref(`controls/swapScreenFrames/${uid}`);
-      const requestId = screenShareLoadId;
-      screenFrameListener = snapshot => {
-        if (requestId !== screenShareLoadId || selectedScreenUid !== uid ||
-            auth.currentUser?.uid !== ADMIN_UID) return;
-        selectedScreenFrame = snapshot.val() || null;
-        renderScreenShareViewer();
-      };
-      screenFrameRef.on('value', screenFrameListener, error => {
-        if (requestId !== screenShareLoadId || selectedScreenUid !== uid) return;
-        setScreenShareStatus(`Could not connect to user ${uid} screen: ${error.message}`, 'error');
-      });
-    };
-
-    const disconnectFromScreenShare = () => {
-      detachSelectedScreenFrame();
-      selectedScreenUid = null;
-      renderScreenShareUsers();
-      renderScreenShareViewer();
-    };
-
-    const stopScreenShareSync = () => {
-      screenShareLoadId++;
-      if (screenShareStatusRef && screenShareStatusListeners) {
-        Object.entries(screenShareStatusListeners).forEach(([eventName, listener]) => {
-          screenShareStatusRef.off(eventName, listener);
-        });
-      }
-      screenShareStatusRef = null;
-      screenShareStatusListeners = null;
-      detachSelectedScreenFrame();
-      selectedScreenUid = null;
-      screenShareEntries.clear();
-      renderScreenShareUsers();
-      renderScreenShareViewer();
-    };
-
-    const startScreenShareSync = () => {
-      stopScreenShareSync();
-      if (auth.currentUser?.uid !== ADMIN_UID) return;
-      const requestId = screenShareLoadId;
-      try {
-        screenShareStatusRef = db.ref('controls/swapScreenStatus');
-        screenShareStatusListeners = {
-          child_added: snapshot => {
-            if (requestId !== screenShareLoadId || auth.currentUser?.uid !== ADMIN_UID) return;
-            const record = snapshot.val();
-            if (record?.active === true) screenShareEntries.set(snapshot.key, record);
-            renderScreenShareUsers();
-          },
-          child_changed: snapshot => {
-            if (requestId !== screenShareLoadId || auth.currentUser?.uid !== ADMIN_UID) return;
-            const record = snapshot.val();
-            if (record?.active === true) screenShareEntries.set(snapshot.key, record);
-            else screenShareEntries.delete(snapshot.key);
-            if (!screenShareEntries.has(selectedScreenUid)) {
-              detachSelectedScreenFrame();
-              selectedScreenUid = null;
-              renderScreenShareViewer();
-            }
-            renderScreenShareUsers();
-          },
-          child_removed: snapshot => {
-            if (requestId !== screenShareLoadId || auth.currentUser?.uid !== ADMIN_UID) return;
-            screenShareEntries.delete(snapshot.key);
-            if (selectedScreenUid === snapshot.key) disconnectFromScreenShare();
-            else renderScreenShareUsers();
-          }
-        };
-        Object.entries(screenShareStatusListeners).forEach(([eventName, listener]) => {
-          screenShareStatusRef.on(eventName, listener, error => {
-            if (requestId === screenShareLoadId) {
-              setScreenShareStatus(`Could not load screen shares. Check Firebase screen-share rules: ${error.message}`, 'error');
-            }
-          });
-        });
-      } catch (error) {
-        setScreenShareStatus(`Could not connect to screen shares: ${error.message}`, 'error');
-      }
-    };
-
-    $('screenShareUsers').addEventListener('click', event => {
-      const button = event.target.closest('[data-screen-share-action]');
-      if (!button) return;
-      if (button.dataset.screenShareAction === 'connect') connectToScreenShare(button.dataset.uid);
-      else disconnectFromScreenShare();
-    });
 
     $('historyRecords').addEventListener('click', async event => {
       if (adminHistoryBulkDeleteInProgress) {
@@ -1307,7 +1176,6 @@
       detachLockListener();
       stopAdminHistorySync();
       stopActivitySync();
-      stopScreenShareSync();
       $('authView').classList.toggle('hidden', !!user);
       $('admin').classList.toggle('hidden', !user);
       const isAdmin = !!(user && ADMIN_UID && user.uid === ADMIN_UID);
@@ -1335,7 +1203,6 @@
         setStatus('Signed in as the configured administrator.', 'success');
         loadAdminHistory();
         startActivitySync();
-        startScreenShareSync();
       }
       if (!isAdmin) {
         adminHistoryEntries = [];
