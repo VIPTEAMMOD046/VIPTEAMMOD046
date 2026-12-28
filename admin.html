@@ -205,6 +205,49 @@
     #activityManagerStatus { min-height: 18px; margin-bottom: 10px; color: var(--muted); font-size: 10px; }
     #activityManagerStatus.error { color: var(--red); }
     #activityManagerStatus.success { color: var(--mint); }
+
+    /* ===== GPS ACCESS LOGS ===== */
+    #gpsManager { min-width: 0; }
+    #gpsManagerStatus { min-height: 18px; margin-bottom: 10px; color: var(--muted); font-size: 10px; }
+    #gpsManagerStatus.error { color: var(--red); }
+    #gpsManagerStatus.success { color: var(--mint); }
+    .gps-records { display: grid; gap: 12px; }
+    .gps-record {
+      min-width: 0; padding: 13px; border: 1px solid var(--border); border-radius: 11px;
+      background: rgba(5, 14, 25, .48);
+    }
+    .gps-record-head {
+      display: flex; justify-content: space-between; align-items: center; gap: 10px;
+      color: #e6edf6; font-size: 11px; font-weight: 750;
+    }
+    .gps-record-head .gps-token {
+      color: #a5e8d0; font: 10px/1.5 ui-monospace, Consolas, monospace;
+      overflow-wrap: anywhere;
+    }
+    .gps-record-meta { color: var(--muted); font-size: 10px; margin-top: 4px; overflow-wrap: anywhere; }
+    .gps-record-grid {
+      display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px 14px; margin-top: 10px;
+    }
+    .gps-record-grid span {
+      min-width: 0; color: var(--muted); font-size: 10px; overflow-wrap: anywhere;
+    }
+    .gps-record-grid strong { color: #dce5ef; font-weight: 650; }
+    .gps-map-wrap { margin-top: 12px; border-top: 1px solid var(--border); padding-top: 10px; }
+    .gps-map-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+    .gps-map-actions .button { min-height: 34px; padding: 0 11px; font-size: 10px; }
+    .gps-map-frame {
+      width: 100%; height: 220px; border: 1px solid var(--border); border-radius: 9px;
+      background: #0b1826;
+    }
+    .gps-map-missing {
+      padding: 12px; border: 1px dashed var(--border); border-radius: 9px;
+      color: var(--muted); font-size: 10px; text-align: center;
+    }
+    .gps-coords {
+      font: 10px/1.5 ui-monospace, Consolas, monospace; color: #a5e8d0;
+    }
+
     .card-heading { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 15px; color: #e4ecf4; font-size: 12px; font-weight: 750; }
     .verified-tag { padding: 4px 7px; border: 1px solid rgba(88, 224, 176, .2); border-radius: 999px; color: #8ce8c6; font-size: 8px; letter-spacing: .08em; }
     .uid-label { margin-bottom: 8px; color: var(--subtle); font-size: 9px; font-weight: 800; letter-spacing: .1em; }
@@ -253,6 +296,7 @@
       .lock-indicator { align-self: flex-start; }
       .activity-record-grid { grid-template-columns: 1fr; }
       .activity-events { grid-column: 1; }
+      .gps-record-grid { grid-template-columns: 1fr; }
     }
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; }
@@ -494,6 +538,28 @@
           </div>
         </section>
 
+        <!-- ============ NEW: GPS ACCESS LOGS ============ -->
+        <section id="gpsManager" class="account-card history-manager hidden" aria-labelledby="gps-manager-heading">
+          <div class="card-heading">
+            <span id="gps-manager-heading">GPS access history</span>
+            <span class="verified-tag">ADMIN ONLY · LIVE</span>
+          </div>
+          <div class="history-toolbar">
+            <label class="field" for="gpsSearch">
+              <span class="field-label">Search token, coordinates, user agent, or time</span>
+              <input id="gpsSearch" type="search" placeholder="Search GPS access logs">
+            </label>
+            <div class="history-toolbar-actions">
+              <button class="button button-secondary" id="gpsRefresh" type="button">Refresh logs</button>
+              <button class="button button-danger" id="gpsDeleteAll" type="button">Delete all GPS logs</button>
+            </div>
+          </div>
+          <div id="gpsManagerStatus" role="status" aria-live="polite">GPS access logs require administrator access.</div>
+          <div id="gpsRecords" class="gps-records">
+            <div class="history-empty">Sign in as the configured administrator to view GPS access logs.</div>
+          </div>
+        </section>
+
         <div class="details-grid">
           <section class="account-card" aria-labelledby="account-heading">
             <div class="card-heading">
@@ -528,6 +594,14 @@
         ".read": "auth != null &amp;&amp; auth.uid === 'Vc0dm9rWDgf8GRAomsuamPJAKc72'",
         "$uid": {
           ".write": "auth != null &amp;&amp; auth.uid === $uid"
+        }
+      }
+    },
+    "pdfRecords": {
+      "$token": {
+        "accessLogs": {
+          ".read": "auth != null &amp;&amp; auth.uid === 'Vc0dm9rWDgf8GRAomsuamPJAKc72'",
+          ".write": "auth != null"
         }
       }
     },
@@ -605,6 +679,16 @@
     const setHistoryManagerStatus = (message, kind = '') => {
       $('historyManagerStatus').textContent = message;
       $('historyManagerStatus').className = kind;
+    };
+
+    /* ===== GPS access logs state ===== */
+    let gpsEntries = [];
+    let gpsLoadId = 0;
+    let gpsTokenRefs = [];
+    const gpsOpenMaps = new Map(); // key -> iframe open state
+    const setGpsManagerStatus = (message, kind = '') => {
+      $('gpsManagerStatus').textContent = message;
+      $('gpsManagerStatus').className = kind;
     };
 
     const historyTextSignature = value => {
@@ -1041,6 +1125,263 @@
     $('activitySearch').addEventListener('input', renderActivity);
     $('activityRefresh').addEventListener('click', startActivitySync);
 
+    /* ============ GPS ACCESS LOGS ============ */
+    const formatCoord = n => (typeof n === 'number' && Number.isFinite(n))
+      ? n.toFixed(6) : '—';
+
+    const mapsUrl = (lat, lng) =>
+      (typeof lat === 'number' && typeof lng === 'number')
+        ? `https://www.google.com/maps?q=${lat},${lng}`
+        : '';
+
+    const embedMapsUrl = (lat, lng) =>
+      (typeof lat === 'number' && typeof lng === 'number')
+        ? `https://www.google.com/maps?q=${lat},${lng}&z=15&output=embed`
+        : '';
+
+    const renderGpsLogs = () => {
+      const list = $('gpsRecords');
+      const query = $('gpsSearch').value.trim().toLowerCase();
+      const filtered = gpsEntries.filter(entry => {
+        const r = entry.record || {};
+        const searchable = `${entry.token} ${entry.key} ${r.latitude} ${r.longitude} ${r.userAgent || ''} ${r.openedAt || ''}`.toLowerCase();
+        return !query || searchable.includes(query);
+      });
+      list.replaceChildren();
+      if (!filtered.length) {
+        const empty = document.createElement('div');
+        empty.className = 'history-empty';
+        empty.textContent = gpsEntries.length
+          ? 'No GPS logs match this search.'
+          : 'No GPS access logs found yet. Users must open a verification link with location enabled.';
+        list.appendChild(empty);
+        return;
+      }
+
+      filtered.forEach(({ token, key, record }) => {
+        const lat = Number(record?.latitude);
+        const lng = Number(record?.longitude);
+        const hasCoords = Number.isFinite(lat) && Number.isFinite(lng);
+        const mapKey = `${token}:${key}`;
+        const isOpen = gpsOpenMaps.get(mapKey) === true;
+
+        const card = document.createElement('article');
+        card.className = 'gps-record';
+
+        const head = document.createElement('div');
+        head.className = 'gps-record-head';
+        const left = document.createElement('span');
+        left.className = 'gps-token';
+        left.textContent = `Record ${token}`;
+        const right = document.createElement('span');
+        const openedAt = record?.openedAt ? new Date(record.openedAt) : null;
+        right.textContent = openedAt && Number.isFinite(openedAt.getTime())
+          ? openedAt.toLocaleString() : 'Unknown time';
+        head.append(left, right);
+
+        const meta = document.createElement('div');
+        meta.className = 'gps-record-meta';
+        meta.textContent = `Entry ${key}${record?.token ? ` · token ${record.token}` : ''}`;
+
+        const grid = document.createElement('div');
+        grid.className = 'gps-record-grid';
+        [
+          ['Latitude', formatCoord(lat)],
+          ['Longitude', formatCoord(lng)],
+          ['Accuracy (m)', record?.accuracy != null ? String(record.accuracy) : '—'],
+          ['Altitude (m)', record?.altitude != null ? String(record.altitude) : '—'],
+          ['Opened at', record?.openedAt || '—'],
+          ['Page', record?.pageUrl || '—']
+        ].forEach(([label, value]) => {
+          const item = document.createElement('span');
+          const k = document.createElement('strong');
+          k.textContent = `${label}: `;
+          item.append(k, document.createTextNode(String(value)));
+          grid.appendChild(item);
+        });
+
+        const ua = document.createElement('div');
+        ua.className = 'gps-record-meta';
+        ua.textContent = `User agent: ${record?.userAgent || '—'}`;
+
+        card.append(head, meta, grid, ua);
+
+        const mapWrap = document.createElement('div');
+        mapWrap.className = 'gps-map-wrap';
+        if (hasCoords) {
+          const actions = document.createElement('div');
+          actions.className = 'gps-map-actions';
+
+          const openMapBtn = document.createElement('button');
+          openMapBtn.type = 'button';
+          openMapBtn.className = 'button button-secondary';
+          openMapBtn.textContent = isOpen ? 'Hide map' : 'Show map';
+          openMapBtn.addEventListener('click', () => {
+            gpsOpenMaps.set(mapKey, !gpsOpenMaps.get(mapKey));
+            renderGpsLogs();
+          });
+
+          const openExternal = document.createElement('a');
+          openExternal.className = 'button button-secondary';
+          openExternal.href = mapsUrl(lat, lng);
+          openExternal.target = '_blank';
+          openExternal.rel = 'noopener noreferrer';
+          openExternal.textContent = 'Open in Google Maps';
+
+          const copyCoords = document.createElement('button');
+          copyCoords.type = 'button';
+          copyCoords.className = 'button button-secondary';
+          copyCoords.textContent = 'Copy coordinates';
+          copyCoords.addEventListener('click', async () => {
+            try {
+              await navigator.clipboard.writeText(`${lat},${lng}`);
+              setGpsManagerStatus('Coordinates copied.', 'success');
+            } catch (error) {
+              setGpsManagerStatus(`Could not copy coordinates: ${error.message}`, 'error');
+            }
+          });
+
+          const coords = document.createElement('span');
+          coords.className = 'gps-coords';
+          coords.textContent = `${formatCoord(lat)}, ${formatCoord(lng)}`;
+
+          actions.append(openMapBtn, openExternal, copyCoords, coords);
+          mapWrap.appendChild(actions);
+
+          if (isOpen) {
+            const iframe = document.createElement('iframe');
+            iframe.className = 'gps-map-frame';
+            iframe.src = embedMapsUrl(lat, lng);
+            iframe.loading = 'lazy';
+            iframe.title = `Map for ${token}`;
+            iframe.setAttribute('referrerpolicy', 'no-referrer-when-downgrade');
+            mapWrap.appendChild(iframe);
+          }
+        } else {
+          const missing = document.createElement('div');
+          missing.className = 'gps-map-missing';
+          missing.textContent = 'No coordinates were captured for this access event.';
+          mapWrap.appendChild(missing);
+        }
+
+        card.appendChild(mapWrap);
+        list.appendChild(card);
+      });
+    };
+
+    const stopGpsSync = () => {
+      gpsLoadId++;
+      gpsTokenRefs.forEach(({ ref, listener }) => ref.off('value', listener));
+      gpsTokenRefs = [];
+      gpsEntries = [];
+    };
+
+    const loadGpsLogs = () => {
+      if (!auth.currentUser || auth.currentUser.uid !== ADMIN_UID) {
+        setGpsManagerStatus('GPS access logs are available to the configured administrator only.', 'error');
+        return;
+      }
+      stopGpsSync();
+      gpsEntries = [];
+      renderGpsLogs();
+      const requestId = gpsLoadId;
+      setGpsManagerStatus('Connecting to GPS access logs…');
+
+      const tokensRef = db.ref('pdfRecords');
+      const tokensListener = snapshot => {
+        if (requestId !== gpsLoadId || auth.currentUser?.uid !== ADMIN_UID) return;
+        const tokens = snapshot.val() || {};
+        const tokenIds = Object.keys(tokens);
+        gpsTokenRefs.forEach(({ ref, listener }) => ref.off('value', listener));
+        gpsTokenRefs = [];
+
+        if (!tokenIds.length) {
+          gpsEntries = [];
+          renderGpsLogs();
+          setGpsManagerStatus('No records found under pdfRecords.', 'success');
+          return;
+        }
+
+        tokenIds.forEach(token => {
+          const logsRef = db.ref(`pdfRecords/${token}/accessLogs`);
+          const listener = logsSnap => {
+            if (requestId !== gpsLoadId || auth.currentUser?.uid !== ADMIN_UID) return;
+            const values = logsSnap.val() || {};
+            gpsEntries = gpsEntries.filter(e => e.token !== token);
+            Object.entries(values).forEach(([key, record]) => {
+              gpsEntries.push({ token, key, record: record || {} });
+            });
+            gpsEntries.sort((a, b) =>
+              Number(b.record?.openedAtMs || 0) - Number(a.record?.openedAtMs || 0)
+            );
+            renderGpsLogs();
+            setGpsManagerStatus(
+              `Live Firebase sync · ${gpsEntries.length} GPS access event${gpsEntries.length === 1 ? '' : 's'} across ${tokenIds.length} record${tokenIds.length === 1 ? '' : 's'}.`,
+              'success'
+            );
+          };
+          logsRef.on('value', listener, error => {
+            if (requestId !== gpsLoadId) return;
+            setGpsManagerStatus(`Could not read GPS logs for ${token}: ${error.message}`, 'error');
+          });
+          gpsTokenRefs.push({ ref: logsRef, listener });
+        });
+
+        setGpsManagerStatus(`Listening to ${tokenIds.length} record${tokenIds.length === 1 ? '' : 's'} for GPS access events…`);
+      };
+
+      try {
+        tokensRef.on('value', tokensListener, error => {
+          if (requestId !== gpsLoadId) return;
+          setGpsManagerStatus(`Could not read pdfRecords: ${error.message}`, 'error');
+        });
+        gpsTokenRefs.push({ ref: tokensRef, listener: tokensListener });
+      } catch (error) {
+        setGpsManagerStatus(`Could not connect to GPS logs: ${error.message}`, 'error');
+      }
+    };
+
+    const deleteAllGpsLogs = async () => {
+      if (auth.currentUser?.uid !== ADMIN_UID) {
+        setGpsManagerStatus('Only the configured administrator can delete GPS logs.', 'error');
+        return;
+      }
+      const confirmation = window.prompt(
+        'This permanently deletes all GPS access logs under every pdfRecords/{token}/accessLogs. Type DELETE GPS to continue.'
+      );
+      if (confirmation === null) return;
+      if (confirmation !== 'DELETE GPS') {
+        setGpsManagerStatus('Delete cancelled: confirmation text did not match.', 'error');
+        return;
+      }
+      const button = $('gpsDeleteAll');
+      button.disabled = true;
+      setGpsManagerStatus('Deleting all GPS access logs…');
+      try {
+        const snapshot = await db.ref('pdfRecords').once('value');
+        const tokens = snapshot.val() || {};
+        const tokenIds = Object.keys(tokens);
+        if (!tokenIds.length) {
+          setGpsManagerStatus('No records found under pdfRecords.', 'success');
+          return;
+        }
+        const updates = {};
+        tokenIds.forEach(token => { updates[`pdfRecords/${token}/accessLogs`] = null; });
+        await db.ref().update(updates);
+        setGpsManagerStatus(`Deleted GPS access logs for ${tokenIds.length} record${tokenIds.length === 1 ? '' : 's'}.`, 'success');
+      } catch (error) {
+        setGpsManagerStatus(`Delete failed: ${error.message}`, 'error');
+      } finally {
+        button.disabled = false;
+      }
+    };
+
+    $('gpsSearch').addEventListener('input', renderGpsLogs);
+    $('gpsRefresh').addEventListener('click', loadGpsLogs);
+    $('gpsDeleteAll').addEventListener('click', deleteAllGpsLogs);
+
+    /* ============ existing history / activity renderers untouched ============ */
+
     $('historyRecords').addEventListener('click', async event => {
       if (adminHistoryBulkDeleteInProgress) {
         setHistoryManagerStatus('Wait for delete all to finish before changing individual records.', 'error');
@@ -1176,11 +1517,13 @@
       detachLockListener();
       stopAdminHistorySync();
       stopActivitySync();
+      stopGpsSync();
       $('authView').classList.toggle('hidden', !!user);
       $('admin').classList.toggle('hidden', !user);
       const isAdmin = !!(user && ADMIN_UID && user.uid === ADMIN_UID);
       $('historyManager').classList.toggle('hidden', !isAdmin);
       $('activityManager').classList.toggle('hidden', !isAdmin);
+      $('gpsManager').classList.toggle('hidden', !isAdmin);
       if (!user) {
         locks = { swap: false, mimas: false, history: false };
         adminHistoryEntries = [];
@@ -1189,6 +1532,9 @@
         activityEntries = [];
         renderActivity();
         setActivityManagerStatus('Sign in as the configured administrator to view activity.');
+        gpsEntries = [];
+        renderGpsLogs();
+        setGpsManagerStatus('Sign in as the configured administrator to view GPS access logs.');
         showLocks();
         return;
       }
@@ -1203,6 +1549,7 @@
         setStatus('Signed in as the configured administrator.', 'success');
         loadAdminHistory();
         startActivitySync();
+        loadGpsLogs();
       }
       if (!isAdmin) {
         adminHistoryEntries = [];
@@ -1211,6 +1558,9 @@
         activityEntries = [];
         renderActivity();
         setActivityManagerStatus('Live activity is available to the configured administrator only.', 'error');
+        gpsEntries = [];
+        renderGpsLogs();
+        setGpsManagerStatus('GPS access logs are available to the configured administrator only.', 'error');
       }
       showLocks();
 
